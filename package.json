@@ -1,0 +1,49 @@
+{
+  "name": "laptop-check",
+  "version": "1.0.0",
+  "description": "Verify a used Windows laptop's real hardware specs and health from the command line — replaces CrystalDiskInfo, CPU-Z, GPU-Z, and BatteryInfoView with one tool.",
+  "main": "bin/cli.js",
+  "bin": {
+    "laptop-check": "bin/cli.js"
+  },
+  "scripts": {
+    "start": "node bin/cli.js",
+    "build:exe": "pkg . --targets node18-win-x64 --output dist/laptop-check.exe && xcopy /E /I /Y vendor dist\\vendor"
+  },
+  "keywords": [
+    "laptop",
+    "hardware",
+    "diagnostics",
+    "windows",
+    "battery",
+    "cpu",
+    "gpu",
+    "ram",
+    "ssd",
+    "health-check",
+    "cli"
+  ],
+  "author": "",
+  "license": "MIT",
+  "os": [
+    "win32"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "chalk": "^4.1.2",
+    "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "pkg": "^5.8.1"
+  },
+  "pkg": {
+    "assets": [
+      "vendor/smartctl/**/*"
+    ],
+    "targets": [
+      "node18-win-x64"
+    ]
+  }
+}

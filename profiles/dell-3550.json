@@ -1,0 +1,8 @@
+{
+  "cpu": "i7-10750H",
+  "cores": 6,
+  "threads": 12,
+  "ram": 16,
+  "ramSpeed": 2933,
+  "gpu": "Quadro P620"
+}
