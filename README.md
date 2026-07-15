@@ -1,6 +1,9 @@
 # 💻 laptop-check
 
-> Verify a used Windows laptop's real hardware specs and health before buying it — replaces CrystalDiskInfo, CPU-Z, GPU-Z, and BatteryInfoView with **one command-line tool**.
+[![NPM Version](https://img.shields.io/npm/v/laptop-check.svg)](https://www.npmjs.com/package/laptop-check)
+[![GitHub Repository](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/MrAfoo/Laptop-check)
+
+> A zero-dependency CLI tool to verify a used Windows laptop's real hardware specs (CPU, RAM, GPU) and health (Battery wear, SSD SMART data). Run it instantly via `npx`, or compile it to a standalone `.exe` for 100% offline usage on a USB stick.
 
 ---
 
