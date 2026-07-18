@@ -1,6 +1,6 @@
 {
   "name": "laptop-check",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Verify a used Windows laptop's real hardware specs and health from the command line — replaces CrystalDiskInfo, CPU-Z, GPU-Z, and BatteryInfoView with one tool.",
   "main": "bin/cli.js",
   "bin": {
