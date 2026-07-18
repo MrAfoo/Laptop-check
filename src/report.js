@@ -6,6 +6,7 @@ const { checkRam } = require("./checks/ram");
 const { checkGpu } = require("./checks/gpu");
 const { checkBattery } = require("./checks/battery");
 const { checkSsd } = require("./checks/ssd");
+const { checkActivation } = require("./checks/activation");
 const SYM_PASS = "\u2713";
 const SYM_FAIL = "\u2717";
 const SYM_WARN = "\u26A0";
@@ -187,6 +188,37 @@ function printSsd(c, result) {
     });
   }
 }
+function printActivation(c, result, opts) {
+  console.log(sectionHeader(c, "Activation"));
+  if (result.status === "error") {
+    printFlags(c, result);
+    return;
+  }
+  const comparisons = [];
+  comparisons.push(
+    printCompare(c, "Edition", result.edition, opts.expectEdition, "substring")
+  );
+  console.log(`    Build Number : ${c.white(result.buildNumber)}`);
+  console.log(`    Version      : ${c.white(result.version)}`);
+  // Color-code activation status
+  let statusColor;
+  switch (result.status) {
+    case "pass":
+      statusColor = c.green;
+      break;
+    case "warn":
+      statusColor = c.yellow;
+      break;
+    default:
+      statusColor = c.red;
+  }
+  console.log(`    Activation   : ${statusColor(result.activationStatus)}`);
+  if (result.slmgrOutput) {
+    console.log(`    slmgr        : ${c.dim(result.slmgrOutput)}`);
+  }
+  printFlags(c, result);
+  applyMismatches(result, comparisons);
+}
 function printFlags(c, result) {
   if (!result.flags?.length) return;
   result.flags.forEach((flag) => {
@@ -217,6 +249,7 @@ function printSummary(c, results) {
     ["GPU", results.gpu],
     ["Battery", results.battery],
     ["SSD", results.ssd],
+    ["Activation", results.activation],
   ];
   for (const [label, r] of rows) {
     if (!r) continue;
@@ -243,7 +276,7 @@ function printSummary(c, results) {
 }
 async function runReport(opts = {}) {
   const c = chalk;
-  const runAll = opts.full || (!opts.cpu && !opts.ram && !opts.gpu && !opts.battery && !opts.ssd);
+  const runAll = opts.full || (!opts.cpu && !opts.ram && !opts.gpu && !opts.battery && !opts.ssd && !opts.activation);
   console.log("");
   console.log(
     c.bold.cyan(" [laptop-check] ") +
@@ -251,7 +284,8 @@ async function runReport(opts = {}) {
   );
   const hasExpectations =
     opts.expectCpu || opts.expectCores || opts.expectThreads ||
-    opts.expectRam || opts.expectRamSpeed || opts.expectRamType || opts.expectGpu;
+    opts.expectRam || opts.expectRamSpeed || opts.expectRamType || opts.expectGpu ||
+    opts.expectEdition;
   if (hasExpectations) {
     console.log(c.dim("  Comparing against expected specs..."));
   }
@@ -292,6 +326,13 @@ async function runReport(opts = {}) {
       })
     );
   }
+  if (runAll || opts.activation) {
+    promises.push(
+      checkActivation().then((r) => {
+        results.activation = r;
+      })
+    );
+  }
   console.log("");
   const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   let i = 0;
@@ -307,6 +348,7 @@ async function runReport(opts = {}) {
   if (results.gpu) printGpu(c, results.gpu, opts);
   if (results.battery) printBattery(c, results.battery);
   if (results.ssd) printSsd(c, results.ssd);
+  if (results.activation) printActivation(c, results.activation, opts);
   printSummary(c, results);
   if (opts.json) {
     const jsonPath = path.resolve(opts.json);
@@ -322,6 +364,7 @@ async function runReport(opts = {}) {
             ramSpeed: opts.expectRamSpeed,
             ramType: opts.expectRamType,
             gpu: opts.expectGpu,
+            edition: opts.expectEdition,
           }
         : null,
       results,

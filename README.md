@@ -3,7 +3,7 @@
 [![NPM Version](https://img.shields.io/npm/v/laptop-check.svg)](https://www.npmjs.com/package/laptop-check)
 [![GitHub Repository](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/MrAfoo/Laptop-check)
 
-> A zero-dependency CLI tool to verify a used Windows laptop's real hardware specs (CPU, RAM, GPU) and health (Battery wear, SSD SMART data). Run it instantly via `npx`, or compile it to a standalone `.exe` for 100% offline usage on a USB stick.
+> A zero-dependency CLI tool to verify a used Windows laptop's real hardware specs (CPU, RAM, GPU), health (Battery wear, SSD SMART data), and Windows activation status. Run it instantly via `npx`, or compile it to a standalone `.exe` for 100% offline usage on a USB stick.
 
 ---
 
@@ -11,7 +11,7 @@
 
 When buying a used laptop you want to verify that the seller's claims match reality. Is the CPU actually an i7? How much RAM is really installed? Is the dedicated GPU alive? How degraded is the battery?
 
-`laptop-check` answers all of those questions with a single command — no GUI tools to download, no clicking through tabs. Just run it and get a colour-coded pass/fail report.
+`laptop-check` answers all of those questions with a single command — no GUI tools to download, no clicking through tabs. Just run it and get a colour-coded pass/fail report. It also checks whether Windows is genuinely activated, so you won't be stuck with nag screens or missing personalization options.
 
 ## Quick Start
 
@@ -37,6 +37,7 @@ Options:
   --gpu                     Run the GPU check only
   --battery                 Run the battery health check only
   --ssd                     Run the SSD/NVMe health check only
+  --activation              Run the Windows activation check only
   --full                    Run all checks (default)
   --expect-cpu <model>      Expected CPU model substring (case-insensitive)
   --expect-cores <n>        Expected physical core count (exact match)
@@ -45,6 +46,7 @@ Options:
   --expect-ram-speed <mhz>  Minimum expected RAM speed in MHz (at-least)
   --expect-ram-type <type>  Expected RAM type e.g. DDR4, DDR5 (case-insensitive substring)
   --expect-gpu <name>       Expected GPU name substring (case-insensitive)
+  --expect-edition <edition> Expected Windows edition substring (case-insensitive)
   --profile <name>          Load expected specs from profiles/<name>.json
   --json <path>             Write a JSON report to the specified file path
   -V, --version             Output the version number
@@ -71,6 +73,12 @@ laptop-check --full --profile dell-3550
 
 # Override a single value from the profile
 laptop-check --full --profile dell-3550 --expect-ram 32
+
+# Check only activation status
+laptop-check --activation
+
+# Verify seller claims it's Windows 11 Pro
+laptop-check --activation --expect-edition "Windows 11 Pro"
 ```
 
 ### Example Output (with spec comparison)
@@ -115,6 +123,13 @@ laptop-check --full --profile dell-3550 --expect-ram 32
     Total Writes : 8.52 TB
     Temperature  : 42°C
 
+  Activation
+    Edition      : Windows 10 Pro  ✓ MATCH
+    Build Number : 19045
+    Version      : 10.0.19045
+    Activation   : Activated
+    slmgr        : The machine is permanently activated.
+
   Summary
 
     ✗ FAIL  CPU
@@ -122,6 +137,7 @@ laptop-check --full --profile dell-3550 --expect-ram 32
     ✗ FAIL  GPU
     ✗ FAIL  Battery
     ✓ PASS  SSD
+    ✓ PASS  Activation
 ```
 
 > When no `--expect-*` flags are provided, fields display raw values without MATCH/MISMATCH annotations.
@@ -139,6 +155,8 @@ The tool flags potential problems using these thresholds (configurable in `src/u
 | SSD *(v2)* | Total Writes | Above **10 TB** |
 | SSD *(v2)* | Temperature | Above **50°C** |
 | CPU *(v2)* | Temp under load | Above **90°C** |
+| Activation | LicenseStatus | **0** (Unlicensed) or **5** (Notification/Non-Genuine) → ✗ RED FLAG |
+| Activation | LicenseStatus | **2**, **3**, or **6** (Grace Periods) → ⚠ WARNING |
 
 ## What Each Check Does
 
@@ -174,6 +192,16 @@ The tool flags potential problems using these thresholds (configurable in `src/u
 - The tool operates **100% offline**, reading data via the bundled `vendor/smartctl` binary
 - Reports: interface type, exact model name, health percentage, total terabytes written, and current temperature
 
+### Activation (`--activation`)
+- Queries `SoftwareLicensingProduct` via CIM for authoritative license status (LicenseStatus 0–6)
+- Runs `slmgr /xpr` as a secondary human-readable confirmation
+- Queries `Win32_OperatingSystem` for edition (Caption), version, and build number
+- **No administrator privileges required** — unlike the SSD check, activation check works even without elevation
+- Reports: Windows edition, build number, version, activation status (human-readable)
+- With `--expect-edition`: case-insensitive substring match against detected Caption (detects common misrepresentations like "Pro" vs "Home")
+- **RED FLAG**: LicenseStatus 0 (Unlicensed) or 5 (Notification/Non-Genuine)
+- **WARNING**: LicenseStatus 2, 3, or 6 (any grace period)
+
 ## Spec Comparison
 
 The `--expect-*` flags let you compare detected hardware against what the seller advertised:
@@ -187,6 +215,7 @@ The `--expect-*` flags let you compare detected hardware against what the seller
 | `--expect-ram-speed` | At-least (≥) | Faster RAM than claimed is fine |
 | `--expect-ram-type` | Substring (case-insensitive) | E.g., "DDR4" or "DDR5" |
 | `--expect-gpu` | Substring (case-insensitive) | Matches against any installed adapter |
+| `--expect-edition` | Substring (case-insensitive) | Detects edition mismatches (e.g. "Pro" vs "Home") |
 
 ## Hardware Profiles
 
@@ -201,7 +230,8 @@ Save expected specs in a JSON file under `profiles/` to avoid typing all flags e
   "ram": 16,
   "ramSpeed": 2933,
   "ramType": "DDR4",
-  "gpu": "Quadro P620"
+  "gpu": "Quadro P620",
+  "edition": "Windows 10 Pro"
 }
 ```
 
@@ -262,7 +292,8 @@ laptop-check/
 │   │   ├── ram.js          → RAM modules, total capacity, DDR type
 │   │   ├── gpu.js          → GPU adapters, VRAM, driver
 │   │   ├── battery.js      → Battery health, cycle count
-│   │   └── ssd.js          → SMART health, wear levels, temp
+│   │   ├── ssd.js          → SMART health, wear levels, temp
+│   │   └── activation.js   → Windows activation & edition check
 │   ├── utils/
 │   │   ├── powershell.js   → PowerShell exec wrapper
 │   │   ├── thresholds.js   → Red-flag threshold constants

@@ -38,6 +38,7 @@ function loadProfile(nameOrPath) {
     ramSpeed: profile.ramSpeed != null ? Number(profile.ramSpeed) : undefined,
     ramType: profile.ramType != null ? String(profile.ramType) : undefined,
     gpu: profile.gpu != null ? String(profile.gpu) : undefined,
+    edition: profile.edition != null ? String(profile.edition) : undefined,
   };
 }
 module.exports = { loadProfile, resolveProfilePath };
