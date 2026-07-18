@@ -7,6 +7,9 @@ const { checkGpu } = require("./checks/gpu");
 const { checkBattery } = require("./checks/battery");
 const { checkSsd } = require("./checks/ssd");
 const { checkActivation } = require("./checks/activation");
+const { checkDisplay } = require("./checks/display");
+const { checkNetwork } = require("./checks/network");
+const { checkStoragePartitions } = require("./checks/storage-partitions");
 const SYM_PASS = "\u2713";
 const SYM_FAIL = "\u2717";
 const SYM_WARN = "\u26A0";
@@ -219,6 +222,121 @@ function printActivation(c, result, opts) {
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+function printDisplay(c, result, opts) {
+  console.log(sectionHeader(c, "Display"));
+  if (result.status === "error") {
+    printFlags(c, result);
+    return;
+  }
+  const comparisons = [];
+  comparisons.push(
+    printCompare(c, "Resolution", result.resolution, opts.expectResolution, "exact")
+  );
+  comparisons.push(
+    printCompare(c, "Refresh Rate", result.refreshRate, opts.expectRefreshRate, "at-least", " Hz")
+  );
+  if (result.maxRefreshRate && result.maxRefreshRate !== result.refreshRate) {
+    console.log(`    Max Refresh   : ${c.white(result.maxRefreshRate + " Hz")}`);
+  }
+  if (result.detailedPanelInfo) {
+    console.log(`    Panel Mfr    : ${c.white(result.panelManufacturer)}`);
+    console.log(`    Panel Model  : ${c.white(result.panelModel)}`);
+  } else {
+    console.log(c.dim(`    ${SYM_INFO} Detailed panel info unavailable, showing basic display data only.`));
+  }
+  printFlags(c, result);
+  applyMismatches(result, comparisons);
+}
+function printNetwork(c, result, opts) {
+  console.log(sectionHeader(c, "Network"));
+  if (result.status === "error") {
+    printFlags(c, result);
+    return;
+  }
+  const comparisons = [];
+  // Wi-Fi
+  const wifiLabel = result.wifiInferred
+    ? result.wifiStandard + " (inferred)"
+    : result.wifiStandard;
+  comparisons.push(
+    printCompare(c, "Wi-Fi", wifiLabel, opts.expectWifi, "substring")
+  );
+  if (result.wifiAdapterName && result.wifiPresent) {
+    console.log(`    Adapter      : ${c.white(result.wifiAdapterName)}`);
+  }
+  // Bluetooth
+  const btLabel = result.bluetoothInferred
+    ? result.bluetoothDisplay + " (inferred)"
+    : result.bluetoothDisplay;
+  console.log(`    Bluetooth    : ${c.white(btLabel)}`);
+  // Ethernet
+  const ethLabel = result.ethernetPresent ? "Present" : "Not detected";
+  console.log(`    Ethernet     : ${c.white(ethLabel)}`);
+  if (result.ethernetPresent && result.ethernetAdapterName) {
+    console.log(`    Eth Adapter  : ${c.white(result.ethernetAdapterName)}`);
+  }
+  printFlags(c, result);
+  applyMismatches(result, comparisons);
+}
+function printStoragePartitions(c, result, opts) {
+  console.log(sectionHeader(c, "Storage Partitions"));
+  if (result.status === "error") {
+    printFlags(c, result);
+    return;
+  }
+  const comparisons = [];
+  // Capacity comparison with ±5% tolerance
+  if (opts.expectCapacity != null) {
+    const expected = Number(opts.expectCapacity);
+    const tolerance = expected * 0.05;
+    const match = result.totalPhysicalGB >= (expected - tolerance);
+    const pad = "Physical Cap".padEnd(13);
+    if (match) {
+      console.log(
+        `    ${pad}: ${c.white(result.totalPhysicalGB + " GB")}  ${c.green(SYM_PASS + " MATCH")}`
+      );
+      comparisons.push(true);
+    } else {
+      console.log(
+        `    ${pad}: ${c.white(result.totalPhysicalGB + " GB")}  ${c.red(
+          SYM_FAIL + " MISMATCH"
+        )}  ${c.dim("(expected: ~" + expected + " GB)")}`
+      );
+      comparisons.push(false);
+    }
+  } else {
+    console.log(`    Physical Cap : ${c.white(result.totalPhysicalGB + " GB")}`);
+  }
+  console.log(`    Usable Cap   : ${c.white(result.totalUsableGB + " GB")}`);
+  console.log(`    Free Space   : ${c.white(result.totalFreeGB + " GB")}`);
+  const pctColor = result.usablePct >= 90 ? c.green : result.usablePct >= 80 ? c.yellow : c.red;
+  console.log(`    Usable %     : ${pctColor(result.usablePct + "%")}`);
+  // Drive list
+  if (result.drives.length > 0) {
+    result.drives.forEach((d, i) => {
+      const label = result.drives.length > 1 ? `Drive ${i + 1}` : "Drive";
+      console.log(`    ${label.padEnd(13)}: ${c.white(`${d.model} (${d.capacityGB} GB)`)}`);
+    });
+  }
+  // Volume list
+  if (result.volumes.length > 0) {
+    result.volumes.forEach((v) => {
+      const lbl = v.label ? ` "${v.label}"` : "";
+      console.log(`    ${(v.letter + lbl).padEnd(13)}: ${c.white(`${v.sizeGB} GB total, ${v.freeGB} GB free`)}`);
+    });
+  }
+  // Hidden partitions
+  if (result.hiddenPartitions.length > 0 && result.hiddenTotalGB > 0) {
+    console.log(c.dim(`    ── Hidden Partitions (${result.hiddenTotalGB} GB total) ──`));
+    result.hiddenPartitions.forEach((p) => {
+      if (p.sizeGB > 0) {
+        console.log(`    ${c.dim(p.type.padEnd(13) + ": " + p.sizeGB + " GB")}`);
+      }
+    });
+  }
+  printFlags(c, result);
+  applyMismatches(result, comparisons);
+}
 function printFlags(c, result) {
   if (!result.flags?.length) return;
   result.flags.forEach((flag) => {
@@ -250,6 +368,9 @@ function printSummary(c, results) {
     ["Battery", results.battery],
     ["SSD", results.ssd],
     ["Activation", results.activation],
+    ["Display", results.display],
+    ["Network", results.network],
+    ["Partitions", results.partitions],
   ];
   for (const [label, r] of rows) {
     if (!r) continue;
@@ -276,7 +397,7 @@ function printSummary(c, results) {
 }
 async function runReport(opts = {}) {
   const c = chalk;
-  const runAll = opts.full || (!opts.cpu && !opts.ram && !opts.gpu && !opts.battery && !opts.ssd && !opts.activation);
+  const runAll = opts.full || (!opts.cpu && !opts.ram && !opts.gpu && !opts.battery && !opts.ssd && !opts.activation && !opts.display && !opts.network && !opts.partitions);
   console.log("");
   console.log(
     c.bold.cyan(" [laptop-check] ") +
@@ -285,7 +406,8 @@ async function runReport(opts = {}) {
   const hasExpectations =
     opts.expectCpu || opts.expectCores || opts.expectThreads ||
     opts.expectRam || opts.expectRamSpeed || opts.expectRamType || opts.expectGpu ||
-    opts.expectEdition;
+    opts.expectEdition || opts.expectResolution || opts.expectRefreshRate ||
+    opts.expectWifi || opts.expectCapacity;
   if (hasExpectations) {
     console.log(c.dim("  Comparing against expected specs..."));
   }
@@ -333,6 +455,27 @@ async function runReport(opts = {}) {
       })
     );
   }
+  if (runAll || opts.display) {
+    promises.push(
+      checkDisplay().then((r) => {
+        results.display = r;
+      })
+    );
+  }
+  if (runAll || opts.network) {
+    promises.push(
+      checkNetwork().then((r) => {
+        results.network = r;
+      })
+    );
+  }
+  if (runAll || opts.partitions) {
+    promises.push(
+      checkStoragePartitions().then((r) => {
+        results.partitions = r;
+      })
+    );
+  }
   console.log("");
   const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   let i = 0;
@@ -349,6 +492,9 @@ async function runReport(opts = {}) {
   if (results.battery) printBattery(c, results.battery);
   if (results.ssd) printSsd(c, results.ssd);
   if (results.activation) printActivation(c, results.activation, opts);
+  if (results.display) printDisplay(c, results.display, opts);
+  if (results.network) printNetwork(c, results.network, opts);
+  if (results.partitions) printStoragePartitions(c, results.partitions, opts);
   printSummary(c, results);
   if (opts.json) {
     const jsonPath = path.resolve(opts.json);
@@ -365,6 +511,10 @@ async function runReport(opts = {}) {
             ramType: opts.expectRamType,
             gpu: opts.expectGpu,
             edition: opts.expectEdition,
+            resolution: opts.expectResolution,
+            refreshRate: opts.expectRefreshRate,
+            wifi: opts.expectWifi,
+            capacity: opts.expectCapacity,
           }
         : null,
       results,

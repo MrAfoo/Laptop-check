@@ -3,7 +3,7 @@
 [![NPM Version](https://img.shields.io/npm/v/laptop-check.svg)](https://www.npmjs.com/package/laptop-check)
 [![GitHub Repository](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/MrAfoo/Laptop-check)
 
-> A zero-dependency CLI tool to verify a used Windows laptop's real hardware specs (CPU, RAM, GPU), health (Battery wear, SSD SMART data), and Windows activation status. Run it instantly via `npx`, or compile it to a standalone `.exe` for 100% offline usage on a USB stick.
+> A zero-dependency CLI tool to verify a used Windows laptop's real hardware specs (CPU, RAM, GPU), health (Battery wear, SSD SMART data), display, network adapters, storage partitions, and Windows activation status. Run it instantly via `npx`, or compile it to a standalone `.exe` for 100% offline usage on a USB stick.
 
 ---
 
@@ -11,7 +11,7 @@
 
 When buying a used laptop you want to verify that the seller's claims match reality. Is the CPU actually an i7? How much RAM is really installed? Is the dedicated GPU alive? How degraded is the battery?
 
-`laptop-check` answers all of those questions with a single command — no GUI tools to download, no clicking through tabs. Just run it and get a colour-coded pass/fail report. It also checks whether Windows is genuinely activated, so you won't be stuck with nag screens or missing personalization options.
+`laptop-check` answers all of those questions with a single command — no GUI tools to download, no clicking through tabs. Just run it and get a colour-coded pass/fail report. It also checks whether Windows is genuinely activated, verifies the display resolution and refresh rate, detects Wi-Fi/Bluetooth/Ethernet adapters, and shows how much storage is actually usable vs hidden in recovery partitions.
 
 ## Quick Start
 
@@ -38,6 +38,9 @@ Options:
   --battery                 Run the battery health check only
   --ssd                     Run the SSD/NVMe health check only
   --activation              Run the Windows activation check only
+  --display                 Run the display check only
+  --network                 Run the network adapter check only
+  --partitions              Run the storage partitions check only
   --full                    Run all checks (default)
   --expect-cpu <model>      Expected CPU model substring (case-insensitive)
   --expect-cores <n>        Expected physical core count (exact match)
@@ -47,6 +50,10 @@ Options:
   --expect-ram-type <type>  Expected RAM type e.g. DDR4, DDR5 (case-insensitive substring)
   --expect-gpu <name>       Expected GPU name substring (case-insensitive)
   --expect-edition <edition> Expected Windows edition substring (case-insensitive)
+  --expect-resolution <res> Expected display resolution e.g. "1920x1080" (exact match)
+  --expect-refresh-rate <hz> Minimum expected refresh rate in Hz (at-least)
+  --expect-wifi <standard>  Expected Wi-Fi standard substring e.g. "Wi-Fi 6" (case-insensitive)
+  --expect-capacity <gb>    Expected physical storage capacity in GB (±5% tolerance)
   --profile <name>          Load expected specs from profiles/<name>.json
   --json <path>             Write a JSON report to the specified file path
   -V, --version             Output the version number
@@ -79,6 +86,12 @@ laptop-check --activation
 
 # Verify seller claims it's Windows 11 Pro
 laptop-check --activation --expect-edition "Windows 11 Pro"
+
+# Check display and verify it's really FHD 144Hz
+laptop-check --display --expect-resolution "1920x1080" --expect-refresh-rate 144
+
+# Verify Wi-Fi 6 and check storage partitions
+laptop-check --network --partitions --expect-wifi "Wi-Fi 6" --expect-capacity 512
 ```
 
 ### Example Output (with spec comparison)
@@ -138,6 +151,42 @@ laptop-check --activation --expect-edition "Windows 11 Pro"
     ✗ FAIL  Battery
     ✓ PASS  SSD
     ✓ PASS  Activation
+
+  Display
+    Resolution   : 1366x768  ✗ MISMATCH  (expected: 1920x1080)
+    Refresh Rate : 60 Hz
+    Panel Mfr    : CMN
+    Panel Model  : 1495
+
+  Network
+    Wi-Fi        : Wi-Fi 5 (802.11ac)  ✗ MISMATCH  (expected: Wi-Fi 6)
+    Adapter      : Intel(R) Dual Band Wireless-AC 8260
+    Bluetooth    : Present (version undetermined) (inferred)
+    Ethernet     : Present
+    Eth Adapter  : Realtek PCIe GbE Family Controller
+
+  Storage Partitions
+    Physical Cap : 476.9 GB  ✓ MATCH
+    Usable Cap   : 465.3 GB
+    Free Space   : 312.1 GB
+    Usable %     : 97.6%
+    Drive        : SAMSUNG MZVLB512HBJQ-000L7 (476.9 GB)
+    C:           : 465.3 GB total, 312.1 GB free
+    ── Hidden Partitions (11.6 GB total) ──
+    Recovery     : 0.5 GB
+    System       : 0.1 GB
+
+  Summary
+
+    ✗ FAIL  CPU
+    ✗ FAIL  RAM
+    ✗ FAIL  GPU
+    ✗ FAIL  Battery
+    ✓ PASS  SSD
+    ✓ PASS  Activation
+    ✗ FAIL  Display
+    ✗ FAIL  Network
+    ✓ PASS  Partitions
 ```
 
 > When no `--expect-*` flags are provided, fields display raw values without MATCH/MISMATCH annotations.
@@ -157,6 +206,10 @@ The tool flags potential problems using these thresholds (configurable in `src/u
 | CPU *(v2)* | Temp under load | Above **90°C** |
 | Activation | LicenseStatus | **0** (Unlicensed) or **5** (Notification/Non-Genuine) → ✗ RED FLAG |
 | Activation | LicenseStatus | **2**, **3**, or **6** (Grace Periods) → ⚠ WARNING |
+| Display | Resolution | Below `--expect-resolution` when provided → ✗ MISMATCH |
+| Display | Refresh Rate | Below `--expect-refresh-rate` when provided → ✗ MISMATCH |
+| Network | Wi-Fi Standard | Below `--expect-wifi` when provided → ✗ MISMATCH |
+| Storage | Usable % | Below **90%** of physical capacity (abnormal hidden partition usage) |
 
 ## What Each Check Does
 
@@ -202,6 +255,33 @@ The tool flags potential problems using these thresholds (configurable in `src/u
 - **RED FLAG**: LicenseStatus 0 (Unlicensed) or 5 (Notification/Non-Genuine)
 - **WARNING**: LicenseStatus 2, 3, or 6 (any grace period)
 
+### Display (`--display`)
+- Queries `Win32_VideoController` for resolution and refresh rate
+- Queries `WmiMonitorID` from `root\wmi` namespace for panel manufacturer and model name
+- Decodes WMI byte arrays (UINT16 char code arrays) to readable ASCII strings
+- **No administrator privileges required**
+- Reports: resolution, refresh rate, max refresh rate, panel manufacturer, panel model
+- Falls back gracefully when detailed panel info is unavailable (shows basic data with informational note)
+- With `--expect-resolution`: exact string match (e.g. "1920x1080")
+- With `--expect-refresh-rate`: at-least comparison (detected ≥ expected)
+
+### Network (`--network`)
+- **Wi-Fi standard**: Primary method is `netsh wlan show drivers` → parses "Radio types supported" for 802.11ax/ac/n mapping to Wi-Fi 6/5/4. Falls back to chipset name inference from adapter model string
+- **Bluetooth**: Queries `Win32_PnPEntity` for Bluetooth devices, extracts version from name where possible
+- **Ethernet**: Queries `Win32_NetworkAdapter` for physical Ethernet controllers (presence check only — doesn't assume link status)
+- **No administrator privileges required**
+- Fields labeled "(inferred)" in the report are best-effort detections from naming conventions, not guaranteed-accurate hardware-reported data
+- With `--expect-wifi`: case-insensitive substring match against detected standard
+
+### Storage Partitions (`--partitions`)
+- Queries `Win32_DiskDrive` for physical drive capacity across all installed drives
+- Queries `Win32_LogicalDisk` (DriveType 3 = local fixed disk) for usable/lettered partition sizes and free space
+- Queries `Get-Partition` for ALL partitions including hidden ones (Recovery, EFI System, Reserved)
+- **No administrator privileges required**
+- Reports: physical capacity, usable capacity, free space, usable percentage, per-drive breakdown, per-volume breakdown, hidden partition listing with types
+- With `--expect-capacity`: compares against physical capacity with ±5% tolerance (manufacturer GB/GiB rounding is normal and not flagged)
+- **WARNING**: Flags when usable percentage is below 90% — indicates unusually large hidden partitions
+
 ## Spec Comparison
 
 The `--expect-*` flags let you compare detected hardware against what the seller advertised:
@@ -216,6 +296,10 @@ The `--expect-*` flags let you compare detected hardware against what the seller
 | `--expect-ram-type` | Substring (case-insensitive) | E.g., "DDR4" or "DDR5" |
 | `--expect-gpu` | Substring (case-insensitive) | Matches against any installed adapter |
 | `--expect-edition` | Substring (case-insensitive) | Detects edition mismatches (e.g. "Pro" vs "Home") |
+| `--expect-resolution` | Exact match | Lower resolution than claimed is always a red flag |
+| `--expect-refresh-rate` | At-least (≥) | Higher refresh rate than claimed is fine |
+| `--expect-wifi` | Substring (case-insensitive) | Detects Wi-Fi standard downgrades (e.g. "Wi-Fi 6" vs "Wi-Fi 5") |
+| `--expect-capacity` | ±5% tolerance | Accounts for normal GB/GiB rounding differences |
 
 ## Hardware Profiles
 
@@ -231,7 +315,11 @@ Save expected specs in a JSON file under `profiles/` to avoid typing all flags e
   "ramSpeed": 2933,
   "ramType": "DDR4",
   "gpu": "Quadro P620",
-  "edition": "Windows 10 Pro"
+  "edition": "Windows 10 Pro",
+  "resolution": "1920x1080",
+  "refreshRate": 60,
+  "wifi": "Wi-Fi 5",
+  "capacity": 512
 }
 ```
 
@@ -293,7 +381,10 @@ laptop-check/
 │   │   ├── gpu.js          → GPU adapters, VRAM, driver
 │   │   ├── battery.js      → Battery health, cycle count
 │   │   ├── ssd.js          → SMART health, wear levels, temp
-│   │   └── activation.js   → Windows activation & edition check
+│   │   ├── activation.js   → Windows activation & edition check
+│   │   ├── display.js      → Screen resolution, refresh rate, panel info
+│   │   ├── network.js      → Wi-Fi standard, Bluetooth, Ethernet
+│   │   └── storage-partitions.js → Usable vs hidden partition space
 │   ├── utils/
 │   │   ├── powershell.js   → PowerShell exec wrapper
 │   │   ├── thresholds.js   → Red-flag threshold constants
@@ -308,6 +399,8 @@ laptop-check/
 - **Windows 10/11** (uses PowerShell 5.1+ and WMI)
 - **Node.js 18+** (for `npx` or global install)
 - No additional tools needed — everything runs through built-in Windows commands
+
+> **Permissions note:** Only the SSD/SMART check (`--ssd`) requires Administrator privileges. All other checks (CPU, RAM, GPU, Battery, Activation, Display, Network, Storage Partitions) work without elevation.
 
 ## Why Windows Only?
 

@@ -5,5 +5,9 @@
   "ram": 16,
   "ramSpeed": 2933,
   "gpu": "Quadro P620",
-  "edition": "Windows 10 Pro"
+  "edition": "Windows 10 Pro",
+  "resolution": "1920x1080",
+  "refreshRate": 60,
+  "wifi": "Wi-Fi 5",
+  "capacity": 512
 }

@@ -39,6 +39,10 @@ function loadProfile(nameOrPath) {
     ramType: profile.ramType != null ? String(profile.ramType) : undefined,
     gpu: profile.gpu != null ? String(profile.gpu) : undefined,
     edition: profile.edition != null ? String(profile.edition) : undefined,
+    resolution: profile.resolution != null ? String(profile.resolution) : undefined,
+    refreshRate: profile.refreshRate != null ? Number(profile.refreshRate) : undefined,
+    wifi: profile.wifi != null ? String(profile.wifi) : undefined,
+    capacity: profile.capacity != null ? Number(profile.capacity) : undefined,
   };
 }
 module.exports = { loadProfile, resolveProfilePath };

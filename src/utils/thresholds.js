@@ -11,6 +11,9 @@ const ACTIVATION_STATUS_LICENSED = 1;
 const ACTIVATION_STATUS_NOTIFICATION = 5; // Non-Genuine
 const ACTIVATION_GRACE_STATUSES = [2, 3, 6]; // OOB, OOT, Extended grace
 
+// Storage Partitions
+const STORAGE_USABLE_MIN_PCT = 90; // Flag if usable capacity is below 90% of physical
+
 module.exports = {
   BATTERY_HEALTH_MIN_PCT,
   BATTERY_CYCLE_COUNT_MAX,
@@ -22,4 +25,5 @@ module.exports = {
   ACTIVATION_STATUS_LICENSED,
   ACTIVATION_STATUS_NOTIFICATION,
   ACTIVATION_GRACE_STATUSES,
+  STORAGE_USABLE_MIN_PCT,
 };
