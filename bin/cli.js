@@ -2,6 +2,7 @@
 const { Command } = require("commander");
 const { runReport } = require("../src/report");
 const { loadProfile } = require("../src/utils/profile");
+const { checkForUpdate, printUpdateNotice } = require("../src/utils/checkUpdate");
 const pkg = require("../package.json");
 const program = new Command();
 program
@@ -33,6 +34,7 @@ program
   .option("--expect-refresh-rate <hz>", "Minimum expected refresh rate in Hz (at-least)", parseInt)
   .option("--expect-wifi <standard>", "Expected Wi-Fi standard substring e.g. \"Wi-Fi 6\" (case-insensitive)")
   .option("--expect-capacity <gb>", "Expected physical storage capacity in GB (±5% tolerance)", parseInt)
+  .option("--no-update-check", "Disable checking for newer versions on npm")
   .option(
     "--profile <name>",
     "Load expected specs from profiles/<name>.json (individual --expect-* flags override)"
@@ -48,6 +50,13 @@ program
         process.exit(1);
       }
     }
+
+    // Start update check early (non-blocking)
+    let updatePromise = null;
+    if (!process.pkg && !opts.noUpdateCheck) {
+      updatePromise = checkForUpdate();
+    }
+
     const options = {
       cpu: opts.cpu || false,
       ram: opts.ram || false,
@@ -75,6 +84,13 @@ program
     };
     try {
       await runReport(options);
+
+      if (updatePromise) {
+        const updateInfo = await updatePromise;
+        if (updateInfo) {
+          printUpdateNotice(updateInfo);
+        }
+      }
     } catch (err) {
       console.error(`\nFatal error: ${err.message}\n`);
       process.exit(1);
