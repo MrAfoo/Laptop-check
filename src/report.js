@@ -10,6 +10,9 @@ const { checkActivation } = require("./checks/activation");
 const { checkDisplay } = require("./checks/display");
 const { checkNetwork } = require("./checks/network");
 const { checkStoragePartitions } = require("./checks/storage-partitions");
+const { checkSystemInfo } = require("./checks/system-info");
+const { checkWebcamAudio } = require("./checks/webcam-audio");
+const { checkThermalStress } = require("./checks/thermal-stress");
 const SYM_PASS = "\u2713";
 const SYM_FAIL = "\u2717";
 const SYM_WARN = "\u26A0";
@@ -337,6 +340,101 @@ function printStoragePartitions(c, result, opts) {
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+function printSystemInfo(c, result, opts) {
+  console.log(sectionHeader(c, "System / BIOS"));
+  if (result.status === "error") {
+    printFlags(c, result);
+    return;
+  }
+  console.log(`    Manufacturer : ${c.white(result.manufacturer)}`);
+  console.log(`    Model        : ${c.white(result.model)}`);
+  if (result.systemFamily) {
+    console.log(`    Family       : ${c.white(result.systemFamily)}`);
+  }
+  // Serial with optional comparison
+  const comparisons = [];
+  if (opts.expectSerial != null) {
+    const detected = result.serialNumber;
+    const expected = opts.expectSerial;
+    const match = detected.toLowerCase() === expected.toLowerCase();
+    const pad = "Serial".padEnd(13);
+    if (match) {
+      console.log(
+        `    ${pad}: ${c.white(detected)}  ${c.green(SYM_PASS + " MATCH")}`
+      );
+      comparisons.push(true);
+    } else {
+      console.log(
+        `    ${pad}: ${c.white(detected)}  ${c.red(
+          SYM_FAIL + " MISMATCH"
+        )}  ${c.dim("(expected: " + expected + ")")}`
+      );
+      comparisons.push(false);
+    }
+  } else {
+    console.log(`    Serial       : ${c.white(result.serialNumber)}`);
+  }
+  console.log(`    BIOS Version : ${c.white(result.biosVersion)}`);
+  console.log(`    BIOS Date    : ${c.white(result.biosReleaseDate)}`);
+  console.log(c.dim(`    ${SYM_INFO} Cross-check the serial number against the sticker on the chassis bottom.`));
+  applyMismatches(result, comparisons);
+}
+function printWebcamAudio(c, result) {
+  console.log(sectionHeader(c, "Webcam / Audio"));
+  if (result.status === "error") {
+    printFlags(c, result);
+    return;
+  }
+  // Cameras
+  if (result.cameraPresent) {
+    result.cameras.forEach((cam, i) => {
+      const label = result.cameras.length > 1 ? `Camera ${i + 1}` : "Camera";
+      const statusColor = cam.status === "OK" ? c.green : c.red;
+      console.log(`    ${label.padEnd(13)}: ${c.white(cam.name)}  ${statusColor(cam.status)}`);
+    });
+  } else {
+    console.log(`    Camera       : ${c.red("Not detected")}`);
+  }
+  // Audio
+  if (result.audioPresent) {
+    result.audioDevices.forEach((dev, i) => {
+      const label = result.audioDevices.length > 1 ? `Audio ${i + 1}` : "Audio";
+      const statusColor = dev.status === "OK" ? c.green : c.red;
+      console.log(`    ${label.padEnd(13)}: ${c.white(dev.name)}  ${statusColor(dev.status)}`);
+    });
+  } else {
+    console.log(`    Audio        : ${c.red("Not detected")}`);
+  }
+  console.log(c.dim(`    ${SYM_INFO} This check confirms the OS sees these devices. Still test the Camera app and a voice recording in person.`));
+  printFlags(c, result);
+}
+function printThermalStress(c, result) {
+  console.log(sectionHeader(c, "Thermal Stress Test"));
+  if (result.status === "error") {
+    printFlags(c, result);
+    return;
+  }
+  console.log(`    Duration     : ${c.white(result.durationSec + "s")} across ${c.white(result.numCores + " cores")}`);
+  console.log(`    Data Source  : ${c.white(result.dataSource)}`);
+  if (result.peakTempC !== null) {
+    const tempColor = result.peakTempC > 90 ? c.red : result.peakTempC > 75 ? c.yellow : c.green;
+    console.log(`    Peak Temp    : ${tempColor(result.peakTempC + "\u00b0C")}`);
+    if (result.initialTempC !== null) {
+      console.log(`    Idle Temp    : ${c.white(result.initialTempC + "\u00b0C")}`);
+    }
+  }
+  if (result.clockSamples.length > 0) {
+    const maxClock = Math.max(...result.clockSamples);
+    const minClock = Math.min(...result.clockSamples);
+    console.log(`    Clock Range  : ${c.white(minClock + " \u2013 " + maxClock + " MHz")}`);
+    if (result.baseClockMHz > 0) {
+      console.log(`    Rated Max    : ${c.white(result.baseClockMHz + " MHz")}`);
+    }
+    const throttleColor = result.throttleDetected ? c.red : c.green;
+    console.log(`    Throttle     : ${throttleColor(result.throttleDetected ? "Yes (" + result.clockDropPct + "% drop)" : "No")}`);
+  }
+  printFlags(c, result);
+}
 function printFlags(c, result) {
   if (!result.flags?.length) return;
   result.flags.forEach((flag) => {
@@ -371,6 +469,9 @@ function printSummary(c, results) {
     ["Display", results.display],
     ["Network", results.network],
     ["Partitions", results.partitions],
+    ["System Info", results.systemInfo],
+    ["Webcam/Audio", results.webcamAudio],
+    ["Stress Test", results.stress],
   ];
   for (const [label, r] of rows) {
     if (!r) continue;
@@ -388,16 +489,23 @@ function printSummary(c, results) {
       case "error":
         icon = c.red(`${SYM_FAIL} ERROR`);
         break;
+      case "info":
+        icon = c.cyan(`${SYM_INFO} INFO`);
+        break;
       default:
         icon = c.dim("?");
     }
     console.log(`    ${icon}  ${c.white(label)}`);
   }
+  // Manual test reminder if webcam/audio was checked
+  if (results.webcamAudio) {
+    console.log(c.yellow(`\n  ${SYM_WARN} Remember to manually test the webcam (Camera app) and mic (Voice Recorder) during the physical inspection.`));
+  }
   console.log("");
 }
 async function runReport(opts = {}) {
   const c = chalk;
-  const runAll = opts.full || (!opts.cpu && !opts.ram && !opts.gpu && !opts.battery && !opts.ssd && !opts.activation && !opts.display && !opts.network && !opts.partitions);
+  const runAll = opts.full || (!opts.cpu && !opts.ram && !opts.gpu && !opts.battery && !opts.ssd && !opts.activation && !opts.display && !opts.network && !opts.partitions && !opts.systemInfo && !opts.webcamAudio && !opts.stress);
   console.log("");
   console.log(
     c.bold.cyan(" [laptop-check] ") +
@@ -407,7 +515,7 @@ async function runReport(opts = {}) {
     opts.expectCpu || opts.expectCores || opts.expectThreads ||
     opts.expectRam || opts.expectRamSpeed || opts.expectRamType || opts.expectGpu ||
     opts.expectEdition || opts.expectResolution || opts.expectRefreshRate ||
-    opts.expectWifi || opts.expectCapacity;
+    opts.expectWifi || opts.expectCapacity || opts.expectSerial;
   if (hasExpectations) {
     console.log(c.dim("  Comparing against expected specs..."));
   }
@@ -476,6 +584,20 @@ async function runReport(opts = {}) {
       })
     );
   }
+  if (runAll || opts.systemInfo) {
+    promises.push(
+      checkSystemInfo().then((r) => {
+        results.systemInfo = r;
+      })
+    );
+  }
+  if (runAll || opts.webcamAudio) {
+    promises.push(
+      checkWebcamAudio().then((r) => {
+        results.webcamAudio = r;
+      })
+    );
+  }
   console.log("");
   const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   let i = 0;
@@ -495,6 +617,13 @@ async function runReport(opts = {}) {
   if (results.display) printDisplay(c, results.display, opts);
   if (results.network) printNetwork(c, results.network, opts);
   if (results.partitions) printStoragePartitions(c, results.partitions, opts);
+  if (results.systemInfo) printSystemInfo(c, results.systemInfo, opts);
+  if (results.webcamAudio) printWebcamAudio(c, results.webcamAudio);
+  // Stress test runs AFTER all other checks and spinner, sequentially (it has its own progress display)
+  if (opts.stress && !results.stress) {
+    results.stress = await checkThermalStress();
+  }
+  if (results.stress) printThermalStress(c, results.stress);
   printSummary(c, results);
   if (opts.json) {
     const jsonPath = path.resolve(opts.json);
@@ -515,6 +644,7 @@ async function runReport(opts = {}) {
             refreshRate: opts.expectRefreshRate,
             wifi: opts.expectWifi,
             capacity: opts.expectCapacity,
+            serial: opts.expectSerial,
           }
         : null,
       results,

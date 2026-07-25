@@ -14,6 +14,10 @@ const ACTIVATION_GRACE_STATUSES = [2, 3, 6]; // OOB, OOT, Extended grace
 // Storage Partitions
 const STORAGE_USABLE_MIN_PCT = 90; // Flag if usable capacity is below 90% of physical
 
+// Thermal Stress Test
+const STRESS_DURATION_SEC = 30; // Duration of the CPU stress test
+const STRESS_CLOCK_DROP_PCT = 30; // Flag if clock speed drops >30% sustained
+
 module.exports = {
   BATTERY_HEALTH_MIN_PCT,
   BATTERY_CYCLE_COUNT_MAX,
@@ -26,4 +30,6 @@ module.exports = {
   ACTIVATION_STATUS_NOTIFICATION,
   ACTIVATION_GRACE_STATUSES,
   STORAGE_USABLE_MIN_PCT,
+  STRESS_DURATION_SEC,
+  STRESS_CLOCK_DROP_PCT,
 };

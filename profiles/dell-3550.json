@@ -9,5 +9,6 @@
   "resolution": "1920x1080",
   "refreshRate": 60,
   "wifi": "Wi-Fi 5",
-  "capacity": 512
+  "capacity": 512,
+  "serial": "ABC1234DEF"
 }

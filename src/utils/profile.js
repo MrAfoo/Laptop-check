@@ -43,6 +43,7 @@ function loadProfile(nameOrPath) {
     refreshRate: profile.refreshRate != null ? Number(profile.refreshRate) : undefined,
     wifi: profile.wifi != null ? String(profile.wifi) : undefined,
     capacity: profile.capacity != null ? Number(profile.capacity) : undefined,
+    serial: profile.serial != null ? String(profile.serial) : undefined,
   };
 }
 module.exports = { loadProfile, resolveProfilePath };

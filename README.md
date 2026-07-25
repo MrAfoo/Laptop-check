@@ -3,7 +3,7 @@
 [![NPM Version](https://img.shields.io/npm/v/laptop-check.svg)](https://www.npmjs.com/package/laptop-check)
 [![GitHub Repository](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/MrAfoo/Laptop-check)
 
-> A zero-dependency CLI tool to verify a used Windows laptop's real hardware specs (CPU, RAM, GPU), health (Battery wear, SSD SMART data), display, network adapters, storage partitions, and Windows activation status. Run it instantly via `npx`, or compile it to a standalone `.exe` for 100% offline usage on a USB stick.
+> A zero-dependency CLI tool to verify a used Windows laptop's real hardware specs (CPU, RAM, GPU), health (Battery wear, SSD SMART data), display, network adapters, storage partitions, system/BIOS info, webcam/audio devices, thermal stress testing, and Windows activation status. Run it instantly via `npx`, or compile it to a standalone `.exe` for 100% offline usage on a USB stick.
 
 ---
 
@@ -41,7 +41,10 @@ Options:
   --display                 Run the display check only
   --network                 Run the network adapter check only
   --partitions              Run the storage partitions check only
-  --full                    Run all checks (default)
+  --system-info             Run the system/BIOS info check only
+  --webcam-audio            Run the webcam and audio device check only
+  --stress                  Run a 30-second CPU thermal stress test (opt-in only)
+  --full                    Run all checks (default, excludes --stress)
   --expect-cpu <model>      Expected CPU model substring (case-insensitive)
   --expect-cores <n>        Expected physical core count (exact match)
   --expect-threads <n>      Expected logical thread count (exact match)
@@ -54,6 +57,8 @@ Options:
   --expect-refresh-rate <hz> Minimum expected refresh rate in Hz (at-least)
   --expect-wifi <standard>  Expected Wi-Fi standard substring e.g. "Wi-Fi 6" (case-insensitive)
   --expect-capacity <gb>    Expected physical storage capacity in GB (±5% tolerance)
+  --expect-serial <serial>  Expected serial number / service tag (case-insensitive exact match)
+  --no-update-check         Disable checking for newer versions on npm
   --profile <name>          Load expected specs from profiles/<name>.json
   --json <path>             Write a JSON report to the specified file path
   -V, --version             Output the version number
@@ -92,6 +97,15 @@ laptop-check --display --expect-resolution "1920x1080" --expect-refresh-rate 144
 
 # Verify Wi-Fi 6 and check storage partitions
 laptop-check --network --partitions --expect-wifi "Wi-Fi 6" --expect-capacity 512
+
+# Get system info and verify serial number matches the listing
+laptop-check --system-info --expect-serial "5CD6434GZP"
+
+# Check webcam and audio devices
+laptop-check --webcam-audio
+
+# Run a thermal stress test (30 seconds, opt-in only)
+laptop-check --stress
 ```
 
 ### Example Output (with spec comparison)
@@ -187,6 +201,36 @@ laptop-check --network --partitions --expect-wifi "Wi-Fi 6" --expect-capacity 51
     ✗ FAIL  Display
     ✗ FAIL  Network
     ✓ PASS  Partitions
+
+  System / BIOS
+    Manufacturer : HP
+    Model        : HP ProBook 440 G3
+    Serial       : 5CD6434GZP
+    BIOS Version : N78 Ver. 01.62
+    BIOS Date    : 2021-08-15
+    ℹ Cross-check the serial number against the sticker on the chassis bottom.
+
+  Webcam / Audio
+    Camera       : HP HD Camera  OK
+    Audio 1      : Conexant ISST Audio  OK
+    Audio 2      : Intel(R) Display Audio  OK
+    ℹ This check confirms the OS sees these devices. Still test the Camera app and a voice recording in person.
+
+  Summary
+
+    ✗ FAIL  CPU
+    ✗ FAIL  RAM
+    ✗ FAIL  GPU
+    ✗ FAIL  Battery
+    ✓ PASS  SSD
+    ✓ PASS  Activation
+    ✗ FAIL  Display
+    ✗ FAIL  Network
+    ✓ PASS  Partitions
+    ℹ INFO  System Info
+    ✓ PASS  Webcam/Audio
+
+    ⚠ Remember to manually test the webcam (Camera app) and mic (Voice Recorder) during the physical inspection.
 ```
 
 > When no `--expect-*` flags are provided, fields display raw values without MATCH/MISMATCH annotations.
@@ -210,6 +254,10 @@ The tool flags potential problems using these thresholds (configurable in `src/u
 | Display | Refresh Rate | Below `--expect-refresh-rate` when provided → ✗ MISMATCH |
 | Network | Wi-Fi Standard | Below `--expect-wifi` when provided → ✗ MISMATCH |
 | Storage | Usable % | Below **90%** of physical capacity (abnormal hidden partition usage) |
+| Webcam | Camera presence | No webcam detected at all → ✗ RED FLAG |
+| Webcam/Audio | Device Status | Any device reporting status other than "OK" → ✗ RED FLAG |
+| Stress Test | Peak Temperature | Above **90°C** (direct sensor) → ✗ RED FLAG |
+| Stress Test | Clock Speed Drop | Sustained drop **>30%** during load → ⚠ WARNING (thermal throttling) |
 
 ## What Each Check Does
 
@@ -282,6 +330,34 @@ The tool flags potential problems using these thresholds (configurable in `src/u
 - With `--expect-capacity`: compares against physical capacity with ±5% tolerance (manufacturer GB/GiB rounding is normal and not flagged)
 - **WARNING**: Flags when usable percentage is below 90% — indicates unusually large hidden partitions
 
+### System / BIOS (`--system-info`)
+- Queries `Win32_BIOS` for serial number, BIOS version, and release date
+- Queries `Win32_ComputerSystem` for manufacturer, model, and system family
+- **No administrator privileges required**
+- This is **informational data** (status: ℹ INFO, not pass/fail) — it's reference data for manual cross-checking
+- Reports: manufacturer, model, system family, serial number/service tag, BIOS version, BIOS release date
+- Includes a reminder to cross-check the serial against the physical chassis sticker
+- With `--expect-serial`: case-insensitive exact match against the detected serial. Useful to confirm the machine shown matches the listing
+
+### Webcam / Audio (`--webcam-audio`)
+- Queries `Win32_PnPEntity` for imaging/camera devices and `Win32_SoundDevice` for audio controllers
+- Reports both **presence** and **Status** for each device (OK, Error, Degraded, Unknown)
+- **No administrator privileges required**
+- **RED FLAG**: No webcam detected at all — either missing, disabled in BIOS, or hardware fault
+- **RED FLAG**: Any camera or audio device with Status other than "OK"
+- **Note**: This check only confirms the OS/driver layer sees the device. It does NOT confirm image quality, actual video capture, or working audio. Always test the Windows Camera app and Voice Recorder manually during the physical inspection
+
+### Thermal Stress Test (`--stress`)
+- **Opt-in only** — never runs as part of `--full`, must be explicitly requested with `--stress`
+- Spawns one worker thread per logical CPU core, each running a CPU-bound busy loop for **30 seconds**
+- Monitors temperature via `MSAcpi_ThermalZoneTemperature` (direct sensor, when available) or falls back to clock speed inference from `Win32_Processor`
+- Clearly labels the data source used: "Direct thermal sensor" vs "Clock speed inference" vs "No thermal data available"
+- Prints a visible warning before the test starts so the user isn't alarmed when fans spin up
+- **RED FLAG**: Peak temperature above **90°C** (direct sensor reading)
+- **WARNING**: Clock speed drops **>30%** sustained for more than 10 seconds (indicates thermal throttling)
+- Workers are properly cleaned up on completion or Ctrl+C — no orphaned background load
+- May require Administrator privileges for the `MSAcpi_ThermalZoneTemperature` WMI query on some systems (falls back to clock speed if unavailable)
+
 ## Spec Comparison
 
 The `--expect-*` flags let you compare detected hardware against what the seller advertised:
@@ -300,6 +376,7 @@ The `--expect-*` flags let you compare detected hardware against what the seller
 | `--expect-refresh-rate` | At-least (≥) | Higher refresh rate than claimed is fine |
 | `--expect-wifi` | Substring (case-insensitive) | Detects Wi-Fi standard downgrades (e.g. "Wi-Fi 6" vs "Wi-Fi 5") |
 | `--expect-capacity` | ±5% tolerance | Accounts for normal GB/GiB rounding differences |
+| `--expect-serial` | Exact (case-insensitive) | Confirms the machine matches the listing's serial |
 
 ## Hardware Profiles
 
@@ -319,7 +396,8 @@ Save expected specs in a JSON file under `profiles/` to avoid typing all flags e
   "resolution": "1920x1080",
   "refreshRate": 60,
   "wifi": "Wi-Fi 5",
-  "capacity": 512
+  "capacity": 512,
+  "serial": "ABC1234DEF"
 }
 ```
 
@@ -384,12 +462,16 @@ laptop-check/
 │   │   ├── activation.js   → Windows activation & edition check
 │   │   ├── display.js      → Screen resolution, refresh rate, panel info
 │   │   ├── network.js      → Wi-Fi standard, Bluetooth, Ethernet
-│   │   └── storage-partitions.js → Usable vs hidden partition space
+│   │   ├── storage-partitions.js → Usable vs hidden partition space
+│   │   ├── system-info.js  → Manufacturer, model, serial, BIOS
+│   │   ├── webcam-audio.js → Camera & audio device detection
+│   │   └── thermal-stress.js → CPU stress test & thermal throttle check
 │   ├── utils/
 │   │   ├── powershell.js   → PowerShell exec wrapper
 │   │   ├── thresholds.js   → Red-flag threshold constants
 │   │   ├── profile.js      → Profile loader (JSON → expectations)
-│   │   └── smartctl.js     → smartmontools downloader & locator
+│   │   ├── smartctl.js     → smartmontools downloader & locator
+│   │   └── checkUpdate.js  → npm update notification
 │   └── report.js           → Runs checks, prints formatted output
 └── README.md
 ```
@@ -400,7 +482,7 @@ laptop-check/
 - **Node.js 18+** (for `npx` or global install)
 - No additional tools needed — everything runs through built-in Windows commands
 
-> **Permissions note:** Only the SSD/SMART check (`--ssd`) requires Administrator privileges. All other checks (CPU, RAM, GPU, Battery, Activation, Display, Network, Storage Partitions) work without elevation.
+> **Permissions note:** Only the SSD/SMART check (`--ssd`) requires Administrator privileges. The thermal stress test (`--stress`) may need elevation for direct temperature readings on some systems (falls back to clock speed inference if denied). All other checks work without elevation.
 
 ## Why Windows Only?
 

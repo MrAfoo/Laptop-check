@@ -21,7 +21,10 @@ program
   .option("--display", "Run the display check only")
   .option("--network", "Run the network adapter check only")
   .option("--partitions", "Run the storage partitions check only")
-  .option("--full", "Run all checks (default)")
+  .option("--system-info", "Run the system/BIOS info check only")
+  .option("--webcam-audio", "Run the webcam and audio device check only")
+  .option("--stress", "Run a 30-second CPU thermal stress test (opt-in, not included in --full)")
+  .option("--full", "Run all checks (default, excludes --stress)")
   .option("--expect-cpu <model>", "Expected CPU model substring (case-insensitive)")
   .option("--expect-cores <n>", "Expected physical core count (exact match)", parseInt)
   .option("--expect-threads <n>", "Expected logical thread count (exact match)", parseInt)
@@ -34,6 +37,7 @@ program
   .option("--expect-refresh-rate <hz>", "Minimum expected refresh rate in Hz (at-least)", parseInt)
   .option("--expect-wifi <standard>", "Expected Wi-Fi standard substring e.g. \"Wi-Fi 6\" (case-insensitive)")
   .option("--expect-capacity <gb>", "Expected physical storage capacity in GB (±5% tolerance)", parseInt)
+  .option("--expect-serial <serial>", "Expected serial number / service tag (case-insensitive exact match)")
   .option("--no-update-check", "Disable checking for newer versions on npm")
   .option(
     "--profile <name>",
@@ -67,6 +71,9 @@ program
       display: opts.display || false,
       network: opts.network || false,
       partitions: opts.partitions || false,
+      systemInfo: opts.systemInfo || false,
+      webcamAudio: opts.webcamAudio || false,
+      stress: opts.stress || false,
       full: opts.full || false,
       json: opts.json || undefined,
       expectCpu: opts.expectCpu ?? profileExpect.cpu ?? undefined,
@@ -81,6 +88,7 @@ program
       expectRefreshRate: opts.expectRefreshRate ?? profileExpect.refreshRate ?? undefined,
       expectWifi: opts.expectWifi ?? profileExpect.wifi ?? undefined,
       expectCapacity: opts.expectCapacity ?? profileExpect.capacity ?? undefined,
+      expectSerial: opts.expectSerial ?? profileExpect.serial ?? undefined,
     };
     try {
       await runReport(options);
