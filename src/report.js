@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const chalk = require("chalk");
+const Table = require("cli-table3");
 const { checkCpu } = require("./checks/cpu");
 const { checkRam } = require("./checks/ram");
 const { checkGpu } = require("./checks/gpu");
@@ -13,15 +14,16 @@ const { checkStoragePartitions } = require("./checks/storage-partitions");
 const { checkSystemInfo } = require("./checks/system-info");
 const { checkWebcamAudio } = require("./checks/webcam-audio");
 const { checkThermalStress } = require("./checks/thermal-stress");
-const SYM_PASS = "\u2713";
-const SYM_FAIL = "\u2717";
-const SYM_WARN = "\u26A0";
-const SYM_INFO = "\u2139";
-function sectionHeader(c, title) {
-  return c.bold.underline.cyan(`\n  ${title}`);
-}
+const {
+  SYM_PASS, SYM_FAIL, SYM_WARN, SYM_INFO,
+  printRow, sectionDivider, drawBox, colorPct, colorTemp, getSummaryNote,
+} = require("./utils/format");
+
+const LABEL_WIDTH = 14;
+
+// ─── Comparison helper ──────────────────────────────────────────
 function printCompare(c, label, detected, expected, mode, unit = "") {
-  const pad = label.padEnd(13);
+  const pad = String(label).padEnd(LABEL_WIDTH);
   if (expected == null) {
     console.log(`    ${pad}: ${c.white(String(detected) + unit)}`);
     return null;
@@ -32,7 +34,7 @@ function printCompare(c, label, detected, expected, mode, unit = "") {
       match = String(detected).toLowerCase().includes(String(expected).toLowerCase());
       break;
     case "exact":
-      match = Number(detected) === Number(expected);
+      match = String(detected) === String(expected);
       break;
     case "at-least":
       match = Number(detected) >= Number(expected);
@@ -51,51 +53,40 @@ function printCompare(c, label, detected, expected, mode, unit = "") {
   }
   return match;
 }
+
+// ─── Section printers ───────────────────────────────────────────
+
 function printCpu(c, result, opts) {
-  console.log(sectionHeader(c, "CPU"));
+  console.log(sectionDivider(c, "CPU"));
   const comparisons = [];
-  comparisons.push(
-    printCompare(c, "Model", result.name, opts.expectCpu, "substring")
-  );
-  comparisons.push(
-    printCompare(c, "Cores", result.cores, opts.expectCores, "exact")
-  );
-  comparisons.push(
-    printCompare(c, "Threads", result.threads, opts.expectThreads, "exact")
-  );
+  comparisons.push(printCompare(c, "Model", result.name, opts.expectCpu, "substring"));
+  comparisons.push(printCompare(c, "Cores", result.cores, opts.expectCores, "exact"));
+  comparisons.push(printCompare(c, "Threads", result.threads, opts.expectThreads, "exact"));
   if (result.maxClockMHz) {
-    console.log(`    Max Clock    : ${c.white(result.maxClockMHz + " MHz")}`);
+    printRow(c, "Max Clock", result.maxClockMHz, " MHz");
   }
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+
 function printRam(c, result, opts) {
-  console.log(sectionHeader(c, "RAM"));
+  console.log(sectionDivider(c, "RAM"));
   const comparisons = [];
-  comparisons.push(
-    printCompare(c, "Total", result.totalGB, opts.expectRam, "at-least", " GB")
-  );
-  comparisons.push(
-    printCompare(c, "Type", result.ramType, opts.expectRamType, "substring")
-  );
+  comparisons.push(printCompare(c, "Total", result.totalGB, opts.expectRam, "at-least", " GB"));
+  comparisons.push(printCompare(c, "Type", result.ramType, opts.expectRamType, "substring"));
   if (result.modules?.length) {
     const maxSpeed = Math.max(...result.modules.map((m) => m.speedMHz).filter(Boolean));
-    comparisons.push(
-      printCompare(c, "Speed", maxSpeed || 0, opts.expectRamSpeed, "at-least", " MHz")
-    );
+    comparisons.push(printCompare(c, "Speed", maxSpeed || 0, opts.expectRamSpeed, "at-least", " MHz"));
     result.modules.forEach((m, i) => {
-      console.log(
-        `    Slot ${i + 1}       : ${c.white(
-          `${m.capacityGB} GB @ ${m.speedMHz} MHz ${m.type} — ${m.manufacturer} ${m.partNumber}`
-        )}`
-      );
+      printRow(c, `Slot ${i + 1}`, `${m.capacityGB} GB @ ${m.speedMHz} MHz ${m.type} \u2014 ${m.manufacturer} ${m.partNumber}`);
     });
   }
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+
 function printGpu(c, result, opts) {
-  console.log(sectionHeader(c, "GPU"));
+  console.log(sectionDivider(c, "GPU"));
   const comparisons = [];
   if (result.adapters?.length) {
     if (opts.expectGpu) {
@@ -103,362 +94,291 @@ function printGpu(c, result, opts) {
         a.name.toLowerCase().includes(opts.expectGpu.toLowerCase())
       );
       const allNames = result.adapters.map((a) => a.name).join(", ");
+      const pad = "GPU Name".padEnd(LABEL_WIDTH);
       if (anyMatch) {
-        console.log(
-          `    GPU Name     : ${c.white(allNames)}  ${c.green(SYM_PASS + " MATCH")}`
-        );
+        console.log(`    ${pad}: ${c.white(allNames)}  ${c.green(SYM_PASS + " MATCH")}`);
         comparisons.push(true);
       } else {
-        console.log(
-          `    GPU Name     : ${c.white(allNames)}  ${c.red(
-            SYM_FAIL + " MISMATCH"
-          )}  ${c.dim("(expected: " + opts.expectGpu + ")")}`
-        );
+        console.log(`    ${pad}: ${c.white(allNames)}  ${c.red(SYM_FAIL + " MISMATCH")}  ${c.dim("(expected: " + opts.expectGpu + ")")}`);
         comparisons.push(false);
       }
     }
     result.adapters.forEach((a, i) => {
       if (!opts.expectGpu) {
-        const label = result.adapters.length > 1 ? `Adapter ${i + 1}  ` : "Name         ";
-        console.log(`    ${label}: ${c.white(a.name)}`);
+        const label = result.adapters.length > 1 ? `Adapter ${i + 1}` : "Name";
+        printRow(c, label, a.name);
       }
-      console.log(`    VRAM         : ${c.white(a.vramGB + " GB")}`);
-      console.log(`    Driver       : ${c.white(a.driverVersion)}`);
-      if (result.adapters.length > 1 && i < result.adapters.length - 1) {
-        console.log("");
-      }
+      printRow(c, "VRAM", a.vramGB, " GB");
+      printRow(c, "Driver", a.driverVersion);
+      if (result.adapters.length > 1 && i < result.adapters.length - 1) console.log("");
     });
   }
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+
 function printBattery(c, result) {
-  console.log(sectionHeader(c, "Battery"));
-  if (result.status === "error") {
-    printFlags(c, result);
-    return;
-  }
-  console.log(`    Design Cap   : ${c.white(result.designCapacityMWh + " mWh")}`);
-  console.log(`    Full Charge  : ${c.white(result.fullChargeCapMWh + " mWh")}`);
-  const healthColor =
-    result.healthPct >= 80 ? c.green : result.healthPct >= 60 ? c.yellow : c.red;
-  console.log(`    Health       : ${healthColor(result.healthPct + "%")}`);
-  console.log(`    Cycle Count  : ${c.white(String(result.cycleCount))}`);
+  console.log(sectionDivider(c, "Battery"));
+  if (result.status === "error") { printFlags(c, result); return; }
+  printRow(c, "Design Cap", result.designCapacityMWh, " mWh");
+  printRow(c, "Full Charge", result.fullChargeCapMWh, " mWh");
+  const hColor = colorPct(c, result.healthPct, 80);
+  printRow(c, "Health", result.healthPct, "%", hColor);
+  printRow(c, "Cycle Count", result.cycleCount);
   printFlags(c, result);
 }
+
 function printSsd(c, result) {
-  console.log(sectionHeader(c, "SSD / NVMe"));
+  console.log(sectionDivider(c, "SSD / NVMe"));
   if (result.status === "error" || !result.drives || result.drives.length === 0) {
     printFlags(c, result);
     return;
   }
   result.drives.forEach((drive, i) => {
-    if (result.drives.length > 1) {
-      console.log(c.dim(`    ── Drive ${i + 1} ──`));
-    }
-    console.log(`    Model        : ${c.white(drive.model)}`);
-    console.log(`    Interface    : ${c.white(drive.interface)}`);
-    if (drive.capacityGB > 0) {
-      console.log(`    Capacity     : ${c.white(drive.capacityGB + " GB")}`);
-    }
-    console.log(`    Serial       : ${c.white(drive.serial)}`);
+    if (result.drives.length > 1) console.log(c.dim(`    \u2500\u2500 Drive ${i + 1} \u2500\u2500`));
+    printRow(c, "Model", drive.model);
+    printRow(c, "Interface", drive.interface);
+    if (drive.capacityGB > 0) printRow(c, "Capacity", drive.capacityGB, " GB");
+    printRow(c, "Serial", drive.serial);
     if (drive.healthPct >= 0) {
-      const healthColor =
-        drive.healthPct >= 90 ? c.green : drive.healthPct >= 70 ? c.yellow : c.red;
-      console.log(`    Health       : ${healthColor(drive.healthPct + "%")}`);
+      const hColor = colorPct(c, drive.healthPct, 90);
+      printRow(c, "Health", drive.healthPct, "%", hColor);
     }
-    if (drive.totalWritesTB >= 0) {
-      console.log(`    Total Writes : ${c.white(drive.totalWritesTB + " TB")}`);
-    }
+    if (drive.totalWritesTB >= 0) printRow(c, "Total Writes", drive.totalWritesTB, " TB");
     if (drive.tempC >= 0) {
-      const tempColor = drive.tempC > 50 ? c.red : drive.tempC > 40 ? c.yellow : c.green;
-      console.log(`    Temperature  : ${tempColor(drive.tempC + "°C")}`);
+      const tColor = colorTemp(c, drive.tempC);
+      printRow(c, "Temperature", drive.tempC, "\u00b0C", tColor);
     }
     if (drive.flags?.length) {
       drive.flags.forEach((flag) => {
         const sym = drive.status === "fail" || drive.status === "error"
-          ? c.red(`    ${SYM_FAIL} `)
-          : c.yellow(`    ${SYM_WARN} `);
+          ? c.red(`    ${SYM_FAIL} `) : c.yellow(`    ${SYM_WARN} `);
         console.log(sym + c.dim(flag));
       });
     }
-    if (result.drives.length > 1 && i < result.drives.length - 1) {
-      console.log("");
-    }
+    if (result.drives.length > 1 && i < result.drives.length - 1) console.log("");
   });
   const driveFlags = new Set(result.drives.flatMap((d) => d.flags));
   const extraFlags = result.flags.filter((f) => !driveFlags.has(f));
   if (extraFlags.length) {
-    extraFlags.forEach((flag) => {
-      console.log(c.yellow(`    ${SYM_WARN} `) + c.dim(flag));
-    });
+    extraFlags.forEach((flag) => console.log(c.yellow(`    ${SYM_WARN} `) + c.dim(flag)));
   }
 }
+
 function printActivation(c, result, opts) {
-  console.log(sectionHeader(c, "Activation"));
-  if (result.status === "error") {
-    printFlags(c, result);
-    return;
-  }
+  console.log(sectionDivider(c, "Activation"));
+  if (result.status === "error") { printFlags(c, result); return; }
   const comparisons = [];
-  comparisons.push(
-    printCompare(c, "Edition", result.edition, opts.expectEdition, "substring")
-  );
-  console.log(`    Build Number : ${c.white(result.buildNumber)}`);
-  console.log(`    Version      : ${c.white(result.version)}`);
-  // Color-code activation status
+  comparisons.push(printCompare(c, "Edition", result.edition, opts.expectEdition, "substring"));
+  printRow(c, "Build Number", result.buildNumber);
+  printRow(c, "Version", result.version);
   let statusColor;
   switch (result.status) {
-    case "pass":
-      statusColor = c.green;
-      break;
-    case "warn":
-      statusColor = c.yellow;
-      break;
-    default:
-      statusColor = c.red;
+    case "pass": statusColor = c.green; break;
+    case "warn": statusColor = c.yellow; break;
+    default: statusColor = c.red;
   }
-  console.log(`    Activation   : ${statusColor(result.activationStatus)}`);
+  printRow(c, "Activation", result.activationStatus, "", statusColor);
   if (result.slmgrOutput) {
-    console.log(`    slmgr        : ${c.dim(result.slmgrOutput)}`);
+    console.log(`    ${"slmgr".padEnd(LABEL_WIDTH)}: ${c.dim(result.slmgrOutput)}`);
   }
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+
 function printDisplay(c, result, opts) {
-  console.log(sectionHeader(c, "Display"));
-  if (result.status === "error") {
-    printFlags(c, result);
-    return;
-  }
+  console.log(sectionDivider(c, "Display"));
+  if (result.status === "error") { printFlags(c, result); return; }
   const comparisons = [];
-  comparisons.push(
-    printCompare(c, "Resolution", result.resolution, opts.expectResolution, "exact")
-  );
-  comparisons.push(
-    printCompare(c, "Refresh Rate", result.refreshRate, opts.expectRefreshRate, "at-least", " Hz")
-  );
+  comparisons.push(printCompare(c, "Resolution", result.resolution, opts.expectResolution, "exact"));
+  comparisons.push(printCompare(c, "Refresh Rate", result.refreshRate, opts.expectRefreshRate, "at-least", " Hz"));
   if (result.maxRefreshRate && result.maxRefreshRate !== result.refreshRate) {
-    console.log(`    Max Refresh   : ${c.white(result.maxRefreshRate + " Hz")}`);
+    printRow(c, "Max Refresh", result.maxRefreshRate, " Hz");
   }
   if (result.detailedPanelInfo) {
-    console.log(`    Panel Mfr    : ${c.white(result.panelManufacturer)}`);
-    console.log(`    Panel Model  : ${c.white(result.panelModel)}`);
+    printRow(c, "Panel Mfr", result.panelManufacturer);
+    printRow(c, "Panel Model", result.panelModel);
   } else {
-    console.log(c.dim(`    ${SYM_INFO} Detailed panel info unavailable, showing basic display data only.`));
+    console.log(c.italic.gray(`    ${SYM_INFO} Detailed panel info unavailable, showing basic display data only.`));
   }
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+
 function printNetwork(c, result, opts) {
-  console.log(sectionHeader(c, "Network"));
-  if (result.status === "error") {
-    printFlags(c, result);
-    return;
-  }
+  console.log(sectionDivider(c, "Network"));
+  if (result.status === "error") { printFlags(c, result); return; }
   const comparisons = [];
-  // Wi-Fi
-  const wifiLabel = result.wifiInferred
-    ? result.wifiStandard + " (inferred)"
-    : result.wifiStandard;
-  comparisons.push(
-    printCompare(c, "Wi-Fi", wifiLabel, opts.expectWifi, "substring")
-  );
-  if (result.wifiAdapterName && result.wifiPresent) {
-    console.log(`    Adapter      : ${c.white(result.wifiAdapterName)}`);
-  }
-  // Bluetooth
-  const btLabel = result.bluetoothInferred
-    ? result.bluetoothDisplay + " (inferred)"
-    : result.bluetoothDisplay;
-  console.log(`    Bluetooth    : ${c.white(btLabel)}`);
-  // Ethernet
+  const wifiLabel = result.wifiInferred ? result.wifiStandard + " (inferred)" : result.wifiStandard;
+  comparisons.push(printCompare(c, "Wi-Fi", wifiLabel, opts.expectWifi, "substring"));
+  if (result.wifiAdapterName && result.wifiPresent) printRow(c, "Adapter", result.wifiAdapterName);
+  const btLabel = result.bluetoothInferred ? result.bluetoothDisplay + " (inferred)" : result.bluetoothDisplay;
+  printRow(c, "Bluetooth", btLabel);
   const ethLabel = result.ethernetPresent ? "Present" : "Not detected";
-  console.log(`    Ethernet     : ${c.white(ethLabel)}`);
-  if (result.ethernetPresent && result.ethernetAdapterName) {
-    console.log(`    Eth Adapter  : ${c.white(result.ethernetAdapterName)}`);
-  }
+  printRow(c, "Ethernet", ethLabel);
+  if (result.ethernetPresent && result.ethernetAdapterName) printRow(c, "Eth Adapter", result.ethernetAdapterName);
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+
 function printStoragePartitions(c, result, opts) {
-  console.log(sectionHeader(c, "Storage Partitions"));
-  if (result.status === "error") {
-    printFlags(c, result);
-    return;
-  }
+  console.log(sectionDivider(c, "Storage Partitions"));
+  if (result.status === "error") { printFlags(c, result); return; }
   const comparisons = [];
-  // Capacity comparison with ±5% tolerance
   if (opts.expectCapacity != null) {
     const expected = Number(opts.expectCapacity);
     const tolerance = expected * 0.05;
     const match = result.totalPhysicalGB >= (expected - tolerance);
-    const pad = "Physical Cap".padEnd(13);
+    const pad = "Physical Cap".padEnd(LABEL_WIDTH);
     if (match) {
-      console.log(
-        `    ${pad}: ${c.white(result.totalPhysicalGB + " GB")}  ${c.green(SYM_PASS + " MATCH")}`
-      );
+      console.log(`    ${pad}: ${c.white(result.totalPhysicalGB + " GB")}  ${c.green(SYM_PASS + " MATCH")}`);
       comparisons.push(true);
     } else {
-      console.log(
-        `    ${pad}: ${c.white(result.totalPhysicalGB + " GB")}  ${c.red(
-          SYM_FAIL + " MISMATCH"
-        )}  ${c.dim("(expected: ~" + expected + " GB)")}`
-      );
+      console.log(`    ${pad}: ${c.white(result.totalPhysicalGB + " GB")}  ${c.red(SYM_FAIL + " MISMATCH")}  ${c.dim("(expected: ~" + expected + " GB)")}`);
       comparisons.push(false);
     }
   } else {
-    console.log(`    Physical Cap : ${c.white(result.totalPhysicalGB + " GB")}`);
+    printRow(c, "Physical Cap", result.totalPhysicalGB, " GB");
   }
-  console.log(`    Usable Cap   : ${c.white(result.totalUsableGB + " GB")}`);
-  console.log(`    Free Space   : ${c.white(result.totalFreeGB + " GB")}`);
-  const pctColor = result.usablePct >= 90 ? c.green : result.usablePct >= 80 ? c.yellow : c.red;
-  console.log(`    Usable %     : ${pctColor(result.usablePct + "%")}`);
-  // Drive list
+  printRow(c, "Usable Cap", result.totalUsableGB, " GB");
+  printRow(c, "Free Space", result.totalFreeGB, " GB");
+  const pColor = colorPct(c, result.usablePct, 90);
+  printRow(c, "Usable %", result.usablePct, "%", pColor);
   if (result.drives.length > 0) {
     result.drives.forEach((d, i) => {
       const label = result.drives.length > 1 ? `Drive ${i + 1}` : "Drive";
-      console.log(`    ${label.padEnd(13)}: ${c.white(`${d.model} (${d.capacityGB} GB)`)}`);
+      printRow(c, label, `${d.model} (${d.capacityGB} GB)`);
     });
   }
-  // Volume list
   if (result.volumes.length > 0) {
     result.volumes.forEach((v) => {
       const lbl = v.label ? ` "${v.label}"` : "";
-      console.log(`    ${(v.letter + lbl).padEnd(13)}: ${c.white(`${v.sizeGB} GB total, ${v.freeGB} GB free`)}`);
+      printRow(c, v.letter + lbl, `${v.sizeGB} GB total, ${v.freeGB} GB free`);
     });
   }
-  // Hidden partitions
   if (result.hiddenPartitions.length > 0 && result.hiddenTotalGB > 0) {
-    console.log(c.dim(`    ── Hidden Partitions (${result.hiddenTotalGB} GB total) ──`));
+    console.log(c.dim(`    \u2500\u2500 Hidden Partitions (${result.hiddenTotalGB} GB total) \u2500\u2500`));
     result.hiddenPartitions.forEach((p) => {
-      if (p.sizeGB > 0) {
-        console.log(`    ${c.dim(p.type.padEnd(13) + ": " + p.sizeGB + " GB")}`);
-      }
+      if (p.sizeGB > 0) console.log(`    ${c.dim(p.type.padEnd(LABEL_WIDTH) + ": " + p.sizeGB + " GB")}`);
     });
   }
   printFlags(c, result);
   applyMismatches(result, comparisons);
 }
+
 function printSystemInfo(c, result, opts) {
-  console.log(sectionHeader(c, "System / BIOS"));
-  if (result.status === "error") {
-    printFlags(c, result);
-    return;
-  }
-  console.log(`    Manufacturer : ${c.white(result.manufacturer)}`);
-  console.log(`    Model        : ${c.white(result.model)}`);
-  if (result.systemFamily) {
-    console.log(`    Family       : ${c.white(result.systemFamily)}`);
-  }
-  // Serial with optional comparison
+  console.log(sectionDivider(c, "System / BIOS"));
+  if (result.status === "error") { printFlags(c, result); return; }
+  printRow(c, "Manufacturer", result.manufacturer);
+  printRow(c, "Model", result.model);
+  if (result.systemFamily) printRow(c, "Family", result.systemFamily);
   const comparisons = [];
   if (opts.expectSerial != null) {
     const detected = result.serialNumber;
     const expected = opts.expectSerial;
     const match = detected.toLowerCase() === expected.toLowerCase();
-    const pad = "Serial".padEnd(13);
+    const pad = "Serial".padEnd(LABEL_WIDTH);
     if (match) {
-      console.log(
-        `    ${pad}: ${c.white(detected)}  ${c.green(SYM_PASS + " MATCH")}`
-      );
+      console.log(`    ${pad}: ${c.white(detected)}  ${c.green(SYM_PASS + " MATCH")}`);
       comparisons.push(true);
     } else {
-      console.log(
-        `    ${pad}: ${c.white(detected)}  ${c.red(
-          SYM_FAIL + " MISMATCH"
-        )}  ${c.dim("(expected: " + expected + ")")}`
-      );
+      console.log(`    ${pad}: ${c.white(detected)}  ${c.red(SYM_FAIL + " MISMATCH")}  ${c.dim("(expected: " + expected + ")")}`);
       comparisons.push(false);
     }
   } else {
-    console.log(`    Serial       : ${c.white(result.serialNumber)}`);
+    printRow(c, "Serial", result.serialNumber);
   }
-  console.log(`    BIOS Version : ${c.white(result.biosVersion)}`);
-  console.log(`    BIOS Date    : ${c.white(result.biosReleaseDate)}`);
-  console.log(c.dim(`    ${SYM_INFO} Cross-check the serial number against the sticker on the chassis bottom.`));
+  printRow(c, "BIOS Version", result.biosVersion);
+  printRow(c, "BIOS Date", result.biosReleaseDate);
+  console.log(c.italic.gray(`    ${SYM_INFO} Cross-check the serial number against the sticker on the chassis bottom.`));
   applyMismatches(result, comparisons);
 }
+
 function printWebcamAudio(c, result) {
-  console.log(sectionHeader(c, "Webcam / Audio"));
-  if (result.status === "error") {
-    printFlags(c, result);
-    return;
-  }
-  // Cameras
+  console.log(sectionDivider(c, "Webcam / Audio"));
+  if (result.status === "error") { printFlags(c, result); return; }
   if (result.cameraPresent) {
     result.cameras.forEach((cam, i) => {
       const label = result.cameras.length > 1 ? `Camera ${i + 1}` : "Camera";
       const statusColor = cam.status === "OK" ? c.green : c.red;
-      console.log(`    ${label.padEnd(13)}: ${c.white(cam.name)}  ${statusColor(cam.status)}`);
+      console.log(`    ${label.padEnd(LABEL_WIDTH)}: ${c.white(cam.name)}  ${statusColor(cam.status)}`);
     });
   } else {
-    console.log(`    Camera       : ${c.red("Not detected")}`);
+    printRow(c, "Camera", "Not detected", "", c.red);
   }
-  // Audio
   if (result.audioPresent) {
     result.audioDevices.forEach((dev, i) => {
       const label = result.audioDevices.length > 1 ? `Audio ${i + 1}` : "Audio";
       const statusColor = dev.status === "OK" ? c.green : c.red;
-      console.log(`    ${label.padEnd(13)}: ${c.white(dev.name)}  ${statusColor(dev.status)}`);
+      console.log(`    ${label.padEnd(LABEL_WIDTH)}: ${c.white(dev.name)}  ${statusColor(dev.status)}`);
     });
   } else {
-    console.log(`    Audio        : ${c.red("Not detected")}`);
+    printRow(c, "Audio", "Not detected", "", c.red);
   }
-  console.log(c.dim(`    ${SYM_INFO} This check confirms the OS sees these devices. Still test the Camera app and a voice recording in person.`));
+  console.log(c.italic.gray(`    ${SYM_INFO} This check confirms the OS sees these devices. Still test the Camera app and a voice recording in person.`));
   printFlags(c, result);
 }
+
 function printThermalStress(c, result) {
-  console.log(sectionHeader(c, "Thermal Stress Test"));
-  if (result.status === "error") {
-    printFlags(c, result);
-    return;
-  }
-  console.log(`    Duration     : ${c.white(result.durationSec + "s")} across ${c.white(result.numCores + " cores")}`);
-  console.log(`    Data Source  : ${c.white(result.dataSource)}`);
+  console.log(sectionDivider(c, "Thermal Stress Test"));
+  if (result.status === "error") { printFlags(c, result); return; }
+  printRow(c, "Duration", `${result.durationSec}s across ${result.numCores} cores`);
+  printRow(c, "Data Source", result.dataSource);
   if (result.peakTempC !== null) {
-    const tempColor = result.peakTempC > 90 ? c.red : result.peakTempC > 75 ? c.yellow : c.green;
-    console.log(`    Peak Temp    : ${tempColor(result.peakTempC + "\u00b0C")}`);
-    if (result.initialTempC !== null) {
-      console.log(`    Idle Temp    : ${c.white(result.initialTempC + "\u00b0C")}`);
-    }
+    const tColor = result.peakTempC > 90 ? c.red : result.peakTempC > 75 ? c.yellow : c.green;
+    printRow(c, "Peak Temp", result.peakTempC, "\u00b0C", tColor);
+    if (result.initialTempC !== null) printRow(c, "Idle Temp", result.initialTempC, "\u00b0C");
   }
   if (result.clockSamples.length > 0) {
     const maxClock = Math.max(...result.clockSamples);
     const minClock = Math.min(...result.clockSamples);
-    console.log(`    Clock Range  : ${c.white(minClock + " \u2013 " + maxClock + " MHz")}`);
-    if (result.baseClockMHz > 0) {
-      console.log(`    Rated Max    : ${c.white(result.baseClockMHz + " MHz")}`);
-    }
+    printRow(c, "Clock Range", `${minClock} \u2013 ${maxClock} MHz`);
+    if (result.baseClockMHz > 0) printRow(c, "Rated Max", result.baseClockMHz, " MHz");
     const throttleColor = result.throttleDetected ? c.red : c.green;
-    console.log(`    Throttle     : ${throttleColor(result.throttleDetected ? "Yes (" + result.clockDropPct + "% drop)" : "No")}`);
+    printRow(c, "Throttle", result.throttleDetected ? `Yes (${result.clockDropPct}% drop)` : "No", "", throttleColor);
   }
   printFlags(c, result);
 }
+
+// ─── Shared helpers ─────────────────────────────────────────────
+
 function printFlags(c, result) {
   if (!result.flags?.length) return;
   result.flags.forEach((flag) => {
-    const sym =
-      result.status === "fail" || result.status === "error"
-        ? c.red(`    ${SYM_FAIL} `)
-        : c.yellow(`    ${SYM_WARN} `);
+    const sym = result.status === "fail" || result.status === "error"
+      ? c.red(`    ${SYM_FAIL} `) : c.yellow(`    ${SYM_WARN} `);
     console.log(sym + c.dim(flag));
   });
 }
+
 function applyMismatches(result, comparisons) {
   const mismatches = comparisons.filter((v) => v === false).length;
   if (mismatches > 0) {
-    if (result.status === "pass" || result.status === "warn") {
-      result.status = "fail";
-    }
-    result.flags.push(
-      `${mismatches} spec comparison(s) did not match expected values.`
-    );
+    if (result.status === "pass" || result.status === "warn") result.status = "fail";
+    result.flags.push(`${mismatches} spec comparison(s) did not match expected values.`);
   }
 }
+
+// ─── Summary table ──────────────────────────────────────────────
+
 function printSummary(c, results) {
-  console.log(c.bold.underline.cyan("\n  Summary"));
+  console.log(sectionDivider(c, "Summary"));
   console.log("");
+
+  const table = new Table({
+    chars: {
+      top: "\u2500", "top-mid": "\u252c", "top-left": "\u250c", "top-right": "\u2510",
+      bottom: "\u2500", "bottom-mid": "\u2534", "bottom-left": "\u2514", "bottom-right": "\u2518",
+      left: "\u2502", "left-mid": "\u251c", mid: "\u2500", "mid-mid": "\u253c",
+      right: "\u2502", "right-mid": "\u2524", middle: "\u2502",
+    },
+    style: { head: ["cyan", "bold"], border: ["dim"] },
+    colWidths: [16, 12, 42],
+    wordWrap: true,
+  });
+
+  table.push([c.bold.cyan("Check"), c.bold.cyan("Status"), c.bold.cyan("Notes")]);
+
   const rows = [
     ["CPU", results.cpu],
     ["RAM", results.ram],
@@ -473,141 +393,102 @@ function printSummary(c, results) {
     ["Webcam/Audio", results.webcamAudio],
     ["Stress Test", results.stress],
   ];
+
+  const failedChecks = [];
+  const warnedChecks = [];
+
   for (const [label, r] of rows) {
     if (!r) continue;
     let icon;
     switch (r.status) {
-      case "pass":
-        icon = c.green(`${SYM_PASS} PASS`);
-        break;
-      case "warn":
-        icon = c.yellow(`${SYM_WARN} WARN`);
-        break;
-      case "fail":
-        icon = c.red(`${SYM_FAIL} FAIL`);
-        break;
-      case "error":
-        icon = c.red(`${SYM_FAIL} ERROR`);
-        break;
-      case "info":
-        icon = c.cyan(`${SYM_INFO} INFO`);
-        break;
-      default:
-        icon = c.dim("?");
+      case "pass": icon = c.green(`${SYM_PASS} PASS`); break;
+      case "warn": icon = c.yellow(`${SYM_WARN} WARN`); warnedChecks.push(label); break;
+      case "fail": icon = c.red(`${SYM_FAIL} FAIL`); failedChecks.push(label); break;
+      case "error": icon = c.red(`${SYM_FAIL} ERROR`); failedChecks.push(label); break;
+      case "info": icon = c.cyan(`${SYM_INFO} INFO`); break;
+      default: icon = c.dim("?");
     }
-    console.log(`    ${icon}  ${c.white(label)}`);
+    const note = getSummaryNote(label, r);
+    table.push([c.white(label), icon, c.dim(note)]);
   }
-  // Manual test reminder if webcam/audio was checked
+
+  console.log(table.toString());
+
+  // Manual test reminder
   if (results.webcamAudio) {
-    console.log(c.yellow(`\n  ${SYM_WARN} Remember to manually test the webcam (Camera app) and mic (Voice Recorder) during the physical inspection.`));
+    console.log(c.italic.gray(`\n  ${SYM_INFO} Remember to manually test the webcam (Camera app) and mic (Voice Recorder) during the physical inspection.`));
   }
-  console.log("");
+
+
 }
+
+// ─── Main report runner ─────────────────────────────────────────
+
 async function runReport(opts = {}) {
   const c = chalk;
   const runAll = opts.full || (!opts.cpu && !opts.ram && !opts.gpu && !opts.battery && !opts.ssd && !opts.activation && !opts.display && !opts.network && !opts.partitions && !opts.systemInfo && !opts.webcamAudio && !opts.stress);
-  console.log("");
-  console.log(
-    c.bold.cyan(" [laptop-check] ") +
-      c.dim("  —  hardware health inspector")
-  );
+
   const hasExpectations =
     opts.expectCpu || opts.expectCores || opts.expectThreads ||
     opts.expectRam || opts.expectRamSpeed || opts.expectRamType || opts.expectGpu ||
     opts.expectEdition || opts.expectResolution || opts.expectRefreshRate ||
     opts.expectWifi || opts.expectCapacity || opts.expectSerial;
-  if (hasExpectations) {
-    console.log(c.dim("  Comparing against expected specs..."));
-  }
+
   const results = {};
   const promises = [];
-  if (runAll || opts.cpu) {
-    promises.push(
-      checkCpu().then((r) => {
-        results.cpu = r;
-      })
-    );
-  }
-  if (runAll || opts.ram) {
-    promises.push(
-      checkRam().then((r) => {
-        results.ram = r;
-      })
-    );
-  }
-  if (runAll || opts.gpu) {
-    promises.push(
-      checkGpu().then((r) => {
-        results.gpu = r;
-      })
-    );
-  }
-  if (runAll || opts.battery) {
-    promises.push(
-      checkBattery().then((r) => {
-        results.battery = r;
-      })
-    );
-  }
-  if (runAll || opts.ssd) {
-    promises.push(
-      checkSsd().then((r) => {
-        results.ssd = r;
-      })
-    );
-  }
-  if (runAll || opts.activation) {
-    promises.push(
-      checkActivation().then((r) => {
-        results.activation = r;
-      })
-    );
-  }
-  if (runAll || opts.display) {
-    promises.push(
-      checkDisplay().then((r) => {
-        results.display = r;
-      })
-    );
-  }
-  if (runAll || opts.network) {
-    promises.push(
-      checkNetwork().then((r) => {
-        results.network = r;
-      })
-    );
-  }
-  if (runAll || opts.partitions) {
-    promises.push(
-      checkStoragePartitions().then((r) => {
-        results.partitions = r;
-      })
-    );
-  }
-  if (runAll || opts.systemInfo) {
-    promises.push(
-      checkSystemInfo().then((r) => {
-        results.systemInfo = r;
-      })
-    );
-  }
-  if (runAll || opts.webcamAudio) {
-    promises.push(
-      checkWebcamAudio().then((r) => {
-        results.webcamAudio = r;
-      })
-    );
-  }
+
+  if (runAll || opts.cpu)        promises.push(checkCpu().then((r) => { results.cpu = r; }));
+  if (runAll || opts.ram)        promises.push(checkRam().then((r) => { results.ram = r; }));
+  if (runAll || opts.gpu)        promises.push(checkGpu().then((r) => { results.gpu = r; }));
+  if (runAll || opts.battery)    promises.push(checkBattery().then((r) => { results.battery = r; }));
+  if (runAll || opts.ssd)        promises.push(checkSsd().then((r) => { results.ssd = r; }));
+  if (runAll || opts.activation) promises.push(checkActivation().then((r) => { results.activation = r; }));
+  if (runAll || opts.display)    promises.push(checkDisplay().then((r) => { results.display = r; }));
+  if (runAll || opts.network)    promises.push(checkNetwork().then((r) => { results.network = r; }));
+  if (runAll || opts.partitions) promises.push(checkStoragePartitions().then((r) => { results.partitions = r; }));
+  if (runAll || opts.systemInfo) promises.push(checkSystemInfo().then((r) => { results.systemInfo = r; }));
+  if (runAll || opts.webcamAudio) promises.push(checkWebcamAudio().then((r) => { results.webcamAudio = r; }));
+
+  // Spinner
   console.log("");
-  const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+  const frames = ["\u280b", "\u2819", "\u2839", "\u2838", "\u283c", "\u2834", "\u2826", "\u2827", "\u2807", "\u280f"];
   let i = 0;
   const spinnerInterval = setInterval(() => {
     process.stdout.write(`\r  ${c.cyan(frames[i])} Running hardware checks...`);
     i = (i + 1) % frames.length;
   }, 80);
+
   await Promise.all(promises);
   clearInterval(spinnerInterval);
-  process.stdout.write("\r\x1b[K"); // Clear the spinner line
+  process.stdout.write("\r\x1b[K");
+
+  // ── Header box ──
+  const modelName = results.systemInfo?.model || "";
+  const mfr = results.systemInfo?.manufacturer || "";
+  let machineLabel = "";
+  if (modelName && modelName !== "Unknown") {
+    if (mfr && mfr !== "Unknown" && !modelName.toLowerCase().startsWith(mfr.toLowerCase())) {
+      machineLabel = `${mfr} ${modelName}`;
+    } else {
+      machineLabel = modelName;
+    }
+  }
+
+  const headerLines = [];
+  if (machineLabel) {
+    headerLines.push(c.bold.white(machineLabel));
+    headerLines.push(c.dim("Hardware Inspection Report"));
+  } else {
+    headerLines.push(c.bold.white("laptop-check"));
+    headerLines.push(c.dim("Hardware Inspection Report"));
+  }
+  if (hasExpectations) {
+    headerLines.push(c.cyan("Comparing against expected specs..."));
+  }
+
+  console.log("\n  " + drawBox(headerLines, c.cyan).split("\n").join("\n  "));
+
+  // ── Print sections ──
   if (results.cpu) printCpu(c, results.cpu, opts);
   if (results.ram) printRam(c, results.ram, opts);
   if (results.gpu) printGpu(c, results.gpu, opts);
@@ -619,12 +500,17 @@ async function runReport(opts = {}) {
   if (results.partitions) printStoragePartitions(c, results.partitions, opts);
   if (results.systemInfo) printSystemInfo(c, results.systemInfo, opts);
   if (results.webcamAudio) printWebcamAudio(c, results.webcamAudio);
-  // Stress test runs AFTER all other checks and spinner, sequentially (it has its own progress display)
+
+  // Stress test runs sequentially after all other checks
   if (opts.stress && !results.stress) {
     results.stress = await checkThermalStress();
   }
   if (results.stress) printThermalStress(c, results.stress);
+
+  // ── Summary ──
   printSummary(c, results);
+
+  // ── JSON export ──
   if (opts.json) {
     const jsonPath = path.resolve(opts.json);
     const report = {
@@ -632,19 +518,11 @@ async function runReport(opts = {}) {
       machine: process.env.COMPUTERNAME || "unknown",
       expectations: hasExpectations
         ? {
-            cpu: opts.expectCpu,
-            cores: opts.expectCores,
-            threads: opts.expectThreads,
-            ram: opts.expectRam,
-            ramSpeed: opts.expectRamSpeed,
-            ramType: opts.expectRamType,
-            gpu: opts.expectGpu,
-            edition: opts.expectEdition,
-            resolution: opts.expectResolution,
-            refreshRate: opts.expectRefreshRate,
-            wifi: opts.expectWifi,
-            capacity: opts.expectCapacity,
-            serial: opts.expectSerial,
+            cpu: opts.expectCpu, cores: opts.expectCores, threads: opts.expectThreads,
+            ram: opts.expectRam, ramSpeed: opts.expectRamSpeed, ramType: opts.expectRamType,
+            gpu: opts.expectGpu, edition: opts.expectEdition,
+            resolution: opts.expectResolution, refreshRate: opts.expectRefreshRate,
+            wifi: opts.expectWifi, capacity: opts.expectCapacity, serial: opts.expectSerial,
           }
         : null,
       results,
@@ -653,4 +531,5 @@ async function runReport(opts = {}) {
     console.log(c.green(`  ${SYM_PASS} JSON report saved to ${jsonPath}\n`));
   }
 }
+
 module.exports = { runReport };
