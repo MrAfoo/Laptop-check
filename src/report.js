@@ -14,6 +14,8 @@ const { checkStoragePartitions } = require("./checks/storage-partitions");
 const { checkSystemInfo } = require("./checks/system-info");
 const { checkWebcamAudio } = require("./checks/webcam-audio");
 const { checkThermalStress } = require("./checks/thermal-stress");
+const { runPhysicalInspection } = require("./checks/physical-inspection");
+const { calculateHealthGrade } = require("./utils/grade");
 const {
   SYM_PASS, SYM_FAIL, SYM_WARN, SYM_INFO,
   printRow, sectionDivider, drawBox, colorPct, colorTemp, getSummaryNote,
@@ -359,9 +361,50 @@ function applyMismatches(result, comparisons) {
   }
 }
 
+function printPhysicalInspection(c, result) {
+  console.log(sectionDivider(c, "Physical Inspection"));
+  if (!result || !result.items) return;
+  result.items.forEach((item) => {
+    let statusIcon = c.green(`${SYM_PASS} PASS`);
+    if (item.status === "warn") statusIcon = c.yellow(`${SYM_WARN} WARN`);
+    if (item.status === "fail") statusIcon = c.red(`${SYM_FAIL} FAIL`);
+    if (item.status === "skip") statusIcon = c.dim("SKIP");
+    const pad = item.name.padEnd(LABEL_WIDTH + 6);
+    const noteStr = item.note ? c.dim(` (${item.note})`) : "";
+    console.log(`    ${pad}: ${statusIcon}${noteStr}`);
+  });
+}
+
+function printHealthGradeBanner(c, health) {
+  let colorFn = c.green;
+  if (health.grade === "B") colorFn = c.cyan;
+  if (health.grade === "C") colorFn = c.yellow;
+  if (health.grade === "D") colorFn = c.magenta;
+  if (health.grade === "F") colorFn = c.bold.red;
+
+  const lines = [
+    c.bold.white("LAPTOP HEALTH GRADE"),
+    colorFn(`[ ${health.grade} ]  (${health.score} / 100) — ${health.verdict}`),
+  ];
+  console.log("\n  " + drawBox(lines, colorFn).split("\n").join("\n  ") + "\n");
+
+  if (health.riskFactors.length > 0) {
+    console.log(c.bold.yellow("    Risk / Degradation Factors:"));
+    health.riskFactors.forEach((rf) => {
+      console.log(`      ${c.red(SYM_FAIL)} ${c.dim(rf)}`);
+    });
+    console.log("");
+  }
+}
+
 // ─── Summary table ──────────────────────────────────────────────
 
 function printSummary(c, results) {
+  const health = calculateHealthGrade(results);
+  results.healthGrade = health;
+
+  printHealthGradeBanner(c, health);
+
   console.log(sectionDivider(c, "Summary"));
   console.log("");
 
@@ -373,7 +416,7 @@ function printSummary(c, results) {
       right: "\u2502", "right-mid": "\u2524", middle: "\u2502",
     },
     style: { head: ["cyan", "bold"], border: ["dim"] },
-    colWidths: [16, 12, 42],
+    colWidths: [22, 12, 36],
     wordWrap: true,
   });
 
@@ -392,19 +435,17 @@ function printSummary(c, results) {
     ["System Info", results.systemInfo],
     ["Webcam/Audio", results.webcamAudio],
     ["Stress Test", results.stress],
+    ["Physical Inspection", results.physicalInspection],
   ];
-
-  const failedChecks = [];
-  const warnedChecks = [];
 
   for (const [label, r] of rows) {
     if (!r) continue;
     let icon;
     switch (r.status) {
       case "pass": icon = c.green(`${SYM_PASS} PASS`); break;
-      case "warn": icon = c.yellow(`${SYM_WARN} WARN`); warnedChecks.push(label); break;
-      case "fail": icon = c.red(`${SYM_FAIL} FAIL`); failedChecks.push(label); break;
-      case "error": icon = c.red(`${SYM_FAIL} ERROR`); failedChecks.push(label); break;
+      case "warn": icon = c.yellow(`${SYM_WARN} WARN`); break;
+      case "fail": icon = c.red(`${SYM_FAIL} FAIL`); break;
+      case "error": icon = c.red(`${SYM_FAIL} ERROR`); break;
       case "info": icon = c.cyan(`${SYM_INFO} INFO`); break;
       default: icon = c.dim("?");
     }
@@ -415,17 +456,23 @@ function printSummary(c, results) {
   console.log(table.toString());
 
   // Manual test reminder
-  if (results.webcamAudio) {
-    console.log(c.italic.gray(`\n  ${SYM_INFO} Remember to manually test the webcam (Camera app) and mic (Voice Recorder) during the physical inspection.`));
+  if (results.webcamAudio && !results.physicalInspection) {
+    console.log(c.italic.gray(`\n  ${SYM_INFO} Tip: Run with --inspect for interactive physical buyer verification (screen, keyboard, hinges).`));
   }
-
-
 }
 
 // ─── Main report runner ─────────────────────────────────────────
 
 async function runReport(opts = {}) {
   const c = chalk;
+  const results = {};
+
+  // Run physical inspection first if requested
+  if (opts.inspect) {
+    const physicalRes = await runPhysicalInspection();
+    results.physicalInspection = physicalRes;
+  }
+
   const runAll = opts.full || (!opts.cpu && !opts.ram && !opts.gpu && !opts.battery && !opts.ssd && !opts.activation && !opts.display && !opts.network && !opts.partitions && !opts.systemInfo && !opts.webcamAudio && !opts.stress);
 
   const hasExpectations =
@@ -434,7 +481,6 @@ async function runReport(opts = {}) {
     opts.expectEdition || opts.expectResolution || opts.expectRefreshRate ||
     opts.expectWifi || opts.expectCapacity || opts.expectSerial;
 
-  const results = {};
   const promises = [];
 
   if (runAll || opts.cpu)        promises.push(checkCpu().then((r) => { results.cpu = r; }));
@@ -500,6 +546,7 @@ async function runReport(opts = {}) {
   if (results.partitions) printStoragePartitions(c, results.partitions, opts);
   if (results.systemInfo) printSystemInfo(c, results.systemInfo, opts);
   if (results.webcamAudio) printWebcamAudio(c, results.webcamAudio);
+  if (results.physicalInspection) printPhysicalInspection(c, results.physicalInspection);
 
   // Stress test runs sequentially after all other checks
   if (opts.stress && !results.stress) {

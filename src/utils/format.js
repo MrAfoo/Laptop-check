@@ -157,6 +157,10 @@ function getSummaryNote(name, result) {
       if (result.throttleDetected) return `Throttle detected (${result.clockDropPct}% drop)`;
       if (result.peakTempC != null) return `Peak ${result.peakTempC}\u00b0C, no throttle`;
       return "No throttle detected";
+    case "Physical Inspection":
+      if (!result.items?.length) return "";
+      const passed = result.items.filter((i) => i.status === "pass").length;
+      return `${passed}/${result.items.length} items passed`;
     default:
       return result.flags?.[0] || "";
   }

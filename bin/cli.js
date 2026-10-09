@@ -24,6 +24,7 @@ program
   .option("--system-info", "Run the system/BIOS info check only")
   .option("--webcam-audio", "Run the webcam and audio device check only")
   .option("--stress", "Run a 30-second CPU thermal stress test (opt-in, not included in --full)")
+  .option("--inspect", "Run interactive step-by-step physical buyer inspection wizard")
   .option("--full", "Run all checks (default, excludes --stress)")
   .option("--expect-cpu <model>", "Expected CPU model substring (case-insensitive)")
   .option("--expect-cores <n>", "Expected physical core count (exact match)", parseInt)
@@ -74,6 +75,7 @@ program
       systemInfo: opts.systemInfo || false,
       webcamAudio: opts.webcamAudio || false,
       stress: opts.stress || false,
+      inspect: opts.inspect || false,
       full: opts.full || false,
       json: opts.json || undefined,
       expectCpu: opts.expectCpu ?? profileExpect.cpu ?? undefined,

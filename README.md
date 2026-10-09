@@ -44,6 +44,7 @@ Options:
   --system-info             Run the system/BIOS info check only
   --webcam-audio            Run the webcam and audio device check only
   --stress                  Run a 30-second CPU thermal stress test (opt-in only)
+  --inspect                 Run interactive step-by-step physical buyer inspection wizard
   --full                    Run all checks (default, excludes --stress)
   --expect-cpu <model>      Expected CPU model substring (case-insensitive)
   --expect-cores <n>        Expected physical core count (exact match)
@@ -106,6 +107,9 @@ laptop-check --webcam-audio
 
 # Run a thermal stress test (30 seconds, opt-in only)
 laptop-check --stress
+
+# Full check + step-by-step physical buyer inspection wizard
+laptop-check --inspect
 ```
 
 ### Example Output (with spec comparison)
@@ -357,6 +361,23 @@ The tool flags potential problems using these thresholds (configurable in `src/u
 - **WARNING**: Clock speed drops **>30%** sustained for more than 10 seconds (indicates thermal throttling)
 - Workers are properly cleaned up on completion or Ctrl+C — no orphaned background load
 - May require Administrator privileges for the `MSAcpi_ThermalZoneTemperature` WMI query on some systems (falls back to clock speed if unavailable)
+
+### Laptop Health Grade (Pre-Purchase Risk Score)
+- Computes an overall score (0–100) and letter grade (**Grade A, B, C, D, or F**)
+- Evaluates battery health wear, cycle counts, SSD SMART wear, unactivated/fake Windows licenses, dedicated GPU failure, thermal throttling, spec mismatches, and physical inspection notes
+- Renders a prominent banner with verdict: `EXCELLENT`, `GOOD`, `FAIR - PROCEED WITH CAUTION`, `POOR - HIGH RISK`, or `CRITICAL / DO NOT BUY`
+- Lists specific risk and degradation factors triggering score deductions
+
+### Physical Inspection Wizard (`--inspect`)
+- Interactive step-by-step buyer inspection prompt for hardware factors that software queries cannot test:
+  1. 🖥️ **Display & Hinges**: Dead pixels, screen bleed, scratches, backlight flicker, hinge tightness
+  2. ⌨️ **Keyboard & Trackpad**: Key travel/responsiveness, sticky keys, trackpad click & multi-touch gestures
+  3. 🔌 **Ports & Connectors**: USB, HDMI, Audio, USB-C physical damage or loose fit
+  4. ⚡ **Charger & Power Port**: Verified charging connection without loose plug wiggle
+  5. 🔊 **Speakers & Microphone**: Clear audio playback without crackling and mic pick-up
+  6. 📷 **Webcam & Privacy Shutter**: Lens clarity and physical privacy shutter operation
+  7. 🧰 **Body, Chassis & Fan**: Chassis cracks, missing screws, rubber feet, abnormal fan grinding noise
+- Integrates physical test results directly into the overall Health Grade score and JSON report exports
 
 ## Spec Comparison
 
